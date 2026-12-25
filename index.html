@@ -1,520 +1,318 @@
 <!DOCTYPE html>
 <html lang="zh-HK">
-<script src="https://cdn.jsdelivr.net/npm/eruda"></script>
-<script>eruda.init();</script>
 <head>
   <meta charset="UTF-8" />
-  <meta
-    name="viewport"
-    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
-  />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>KMB 89S 3D 巴士模擬駕駛</title>
-
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://unpkg.com/three@0.170.0/build/three.module.js"
-      }
-    }
-  </script>
-
   <style>
-    :root {
-      --kmb-red: #d91c24;
-      --led-amber: #ff9d00;
-      --led-glow: rgba(255, 157, 0, 0.7);
-      --panel-bg: rgba(14, 18, 24, 0.82);
-      --panel-border: rgba(255, 255, 255, 0.16);
-      --btn-bg: rgba(22, 28, 38, 0.78);
-      --btn-active: rgba(255, 157, 0, 0.35);
-      --safe-top: env(safe-area-inset-top, 0px);
-      --safe-bottom: env(safe-area-inset-bottom, 0px);
-      --safe-left: env(safe-area-inset-left, 0px);
-      --safe-right: env(safe-area-inset-right, 0px);
-    }
-
-    * {
-      box-sizing: border-box;
-      -webkit-tap-highlight-color: transparent;
-      user-select: none;
-      -webkit-user-select: none;
-      -webkit-touch-callout: none;
-    }
-
-    html,
-    body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background-color: #0b0f14;
-      font-family: -apple-system, BlinkMacSystemFont, "PingFang HK", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
-      touch-action: none;
-      overscroll-behavior: none;
-    }
-
-    #game-container {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      touch-action: none;
-    }
-
-    #game-container canvas {
-      display: block;
-      width: 100%;
-      height: 100%;
-      touch-action: none;
-    }
-
-    /* HUD 疊加層 */
-    #hud {
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      padding:
-        calc(10px + var(--safe-top))
-        calc(10px + var(--safe-right))
-        calc(14px + var(--safe-bottom))
-        calc(10px + var(--safe-left));
-      z-index: 10;
-    }
-
-    /* 頂部區域：LED 電子報站條 + 右上展開模式工具欄 */
-    .top-bar {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 10px;
-      width: 100%;
-    }
-
-    /* 九巴橙色 LED 電子報站條 */
-    .led-display {
-      flex: 1;
-      min-width: 0;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 8px 12px;
-      background: linear-gradient(180deg, #161616 0%, #090909 100%);
-      border: 2px solid #2e2e2e;
-      border-radius: 10px;
-      box-shadow:
-        0 6px 18px rgba(0, 0, 0, 0.55),
-        inset 0 0 10px rgba(0, 0, 0, 0.9);
-      pointer-events: auto;
-    }
-
-    .route-badge {
-      flex-shrink: 0;
-      background: var(--kmb-red);
-      color: #ffffff;
-      font-weight: 800;
-      font-size: 16px;
-      letter-spacing: 0.5px;
-      padding: 4px 8px;
-      border-radius: 6px;
-      box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.25);
-    }
-
-    .led-stop-info {
-      flex: 1;
-      min-width: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      overflow: hidden;
-    }
-
-    .led-stop-zh {
-      color: var(--led-amber);
-      font-size: 15px;
-      font-weight: 700;
-      letter-spacing: 1px;
-      text-shadow: 0 0 8px var(--led-glow);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .led-stop-en {
-      color: #ffb84d;
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: 0.4px;
-      opacity: 0.9;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .led-metrics {
-      flex-shrink: 0;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding-left: 8px;
-      border-left: 1px solid rgba(255, 157, 0, 0.25);
-      font-variant-numeric: tabular-nums;
-    }
-
-    .metric-box {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-end;
-      line-height: 1.1;
-    }
-
-    .metric-value {
-      color: var(--led-amber);
-      font-size: 16px;
-      font-weight: 800;
-      text-shadow: 0 0 8px var(--led-glow);
-    }
-
-    .metric-unit {
-      color: rgba(255, 184, 77, 0.78);
-      font-size: 10px;
-      font-weight: 600;
-    }
-
-    /* 右上展開內屏專用功能按鈕（窄屏隱藏） */
-    .unfolded-actions {
-      display: none;
-      flex-shrink: 0;
-      gap: 8px;
-      pointer-events: auto;
-    }
-
-    .action-btn {
-      height: 46px;
-      padding: 0 14px;
-      border-radius: 10px;
-      border: 1px solid var(--panel-border);
-      background: var(--panel-bg);
-      color: #f3f4f6;
-      font-size: 13px;
-      font-weight: 700;
-      cursor: pointer;
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      transition: transform 0.08s ease, background-color 0.12s ease;
-    }
-
-    .action-btn:active,
-    .action-btn.is-active {
-      transform: scale(0.96);
-      background: rgba(255, 157, 0, 0.28);
-      border-color: var(--led-amber);
-    }
-
-    /* 中央狀態提示與展開內屏「叮咚」到站橫幅 */
-    .banner-stack {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 8px;
-      margin-top: 8px;
-      width: 100%;
-    }
-
-    .dingdong-banner {
-      display: none;
-      align-items: center;
-      gap: 10px;
-      padding: 8px 18px;
-      border-radius: 999px;
-      background: linear-gradient(90deg, rgba(217, 28, 36, 0.92), rgba(255, 136, 0, 0.92));
-      color: #ffffff;
-      font-size: 14px;
-      font-weight: 800;
-      letter-spacing: 0.6px;
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-      border: 1px solid rgba(255, 255, 255, 0.35);
-      opacity: 0;
-      transform: translateY(-8px);
-      transition: opacity 0.2s ease, transform 0.2s ease;
-    }
-
-    .dingdong-banner.visible {
-      opacity: 1;
-      transform: translateY(0);
-    }
-
-    .boarding-toast {
-      padding: 8px 16px;
-      border-radius: 10px;
-      background: rgba(16, 120, 68, 0.92);
-      border: 1px solid rgba(134, 239, 172, 0.55);
-      color: #ffffff;
-      font-size: 14px;
-      font-weight: 700;
-      letter-spacing: 0.6px;
-      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
-      opacity: 0;
-      transform: scale(0.95);
-      transition: opacity 0.18s ease, transform 0.18s ease;
-    }
-
-    .boarding-toast.visible {
-      opacity: 1;
-      transform: scale(1);
-    }
-
-    /* 底部觸控駕駛艙（摺疊外屏簡潔佈局） */
-    .controls-row {
-      display: flex;
-      align-items: flex-end;
-      justify-content: space-between;
-      width: 100%;
-      gap: 12px;
-      pointer-events: none;
-    }
-
-    .steer-cluster,
-    .pedal-cluster {
-      display: flex;
-      align-items: flex-end;
-      gap: 10px;
-      pointer-events: auto;
-    }
-
-    .ctrl-btn {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 3px;
-      border-radius: 16px;
-      border: 1.5px solid var(--panel-border);
-      background: var(--btn-bg);
-      color: #f8fafc;
-      font-weight: 700;
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.42);
-      touch-action: none;
-      transition: transform 0.06s ease, background-color 0.08s ease, border-color 0.08s ease;
-    }
-
-    .ctrl-btn.pressed {
-      transform: scale(0.94);
-      background: var(--btn-active);
-      border-color: var(--led-amber);
-    }
-
-    .btn-steer {
-      width: 68px;
-      height: 68px;
-      font-size: 24px;
-    }
-
-    .btn-door {
-      width: 64px;
-      height: 64px;
-      font-size: 13px;
-      border-color: rgba(255, 184, 77, 0.45);
-    }
-
-    .btn-door.door-open {
-      background: rgba(22, 163, 74, 0.78);
-      border-color: #86efac;
-    }
-
-    .btn-brake {
-      width: 66px;
-      height: 76px;
-      font-size: 14px;
-      border-color: rgba(239, 68, 68, 0.55);
-    }
-
-    .btn-brake.pressed {
-      background: rgba(220, 38, 38, 0.65);
-      border-color: #fca5a5;
-    }
-
-    .btn-gas {
-      width: 68px;
-      height: 92px;
-      font-size: 15px;
-      border-color: rgba(56, 189, 248, 0.55);
-    }
-
-    .btn-gas.pressed {
-      background: rgba(2, 132, 199, 0.65);
-      border-color: #7dd3fc;
-    }
-
-    .btn-sub {
-      font-size: 10px;
-      opacity: 0.75;
-      font-weight: 600;
-    }
-
-    /* Samsung Galaxy Z Fold 8 展開內屏（寬度 > 600px） */
-    @media (min-width: 601px) {
-      #hud {
-        padding:
-          calc(14px + var(--safe-top))
-          calc(20px + var(--safe-right))
-          calc(22px + var(--safe-bottom))
-          calc(20px + var(--safe-left));
-      }
-
-      .led-display {
-        max-width: 640px;
-        padding: 10px 16px;
-        gap: 14px;
-      }
-
-      .route-badge {
-        font-size: 20px;
-        padding: 6px 12px;
-      }
-
-      .led-stop-zh {
-        font-size: 19px;
-      }
-
-      .led-stop-en {
-        font-size: 13px;
-      }
-
-      .metric-value {
-        font-size: 21px;
-      }
-
-      .metric-unit {
-        font-size: 11px;
-      }
-
-      .unfolded-actions {
-        display: flex;
-        align-items: center;
-      }
-
-      .dingdong-banner {
-        display: flex;
-        font-size: 16px;
-        padding: 10px 24px;
-      }
-
-      .steer-cluster,
-      .pedal-cluster {
-        gap: 16px;
-      }
-
-      .btn-steer {
-        width: 96px;
-        height: 96px;
-        font-size: 32px;
-        border-radius: 22px;
-      }
-
-      .btn-door {
-        width: 92px;
-        height: 92px;
-        font-size: 16px;
-        border-radius: 20px;
-      }
-
-      .btn-brake {
-        width: 94px;
-        height: 112px;
-        font-size: 18px;
-        border-radius: 20px;
-      }
-
-      .btn-gas {
-        width: 98px;
-        height: 136px;
-        font-size: 19px;
-        border-radius: 20px;
-      }
-
-      .btn-sub {
-        font-size: 12px;
-      }
+    * { box-sizing: border-box; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0d1117; font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif; touch-action: none; }
+    #canvas-wrap { position: fixed; inset: 0; }
+    .hud-top { position: fixed; top: 10px; left: 10px; right: 10px; display: flex; gap: 8px; align-items: stretch; z-index: 10; pointer-events: none; }
+    .led-board { flex: 1; background: rgba(15, 18, 24, 0.88); border: 1.5px solid #334155; border-radius: 12px; padding: 8px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; backdrop-filter: blur(6px); }
+    .route-badge { background: #d91c24; color: #fff; font-weight: 900; font-size: 18px; padding: 5px 10px; border-radius: 8px; letter-spacing: 0.5px; }
+    .stop-info { flex: 1; min-width: 0; }
+    .stop-tc { color: #ff9d00; font-weight: 700; font-size: 16px; text-shadow: 0 0 8px rgba(255,157,0,0.45); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .stop-en { color: #cbd5e1; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .metrics { display: flex; gap: 12px; text-align: right; border-left: 1px solid #334155; padding-left: 10px; }
+    .metric-val { color: #ff9d00; font-weight: 800; font-size: 17px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+    .metric-lbl { color: #94a3b8; font-size: 10px; }
+    .top-btns { display: flex; gap: 6px; pointer-events: auto; }
+    .mini-btn { background: rgba(15, 23, 42, 0.88); color: #f8fafc; border: 1.5px solid #475569; border-radius: 10px; padding: 0 12px; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .mini-btn:active { background: #334155; }
+    #toast { position: fixed; top: 82px; left: 50%; transform: translateX(-50%); background: rgba(217, 28, 36, 0.94); color: #fff; padding: 8px 16px; border-radius: 999px; font-size: 14px; font-weight: 700; z-index: 20; opacity: 0; transition: opacity 0.25s; pointer-events: none; white-space: nowrap; }
+    #toast.show { opacity: 1; }
+    .hud-bottom { position: fixed; left: 12px; right: 12px; bottom: 14px; display: flex; justify-content: space-between; align-items: flex-end; z-index: 10; pointer-events: none; }
+    .ctrl-group { display: flex; gap: 10px; pointer-events: auto; align-items: flex-end; }
+    .ctrl-btn { width: 66px; height: 66px; border-radius: 16px; background: rgba(15, 23, 42, 0.82); border: 2px solid #475569; color: #f8fafc; display: flex; flex-direction: column; align-items: center; justify-content: center; font-weight: 800; font-size: 14px; backdrop-filter: blur(4px); }
+    .ctrl-btn span { font-size: 10px; color: #94a3b8; font-weight: 600; margin-top: 2px; }
+    .ctrl-btn.active { transform: scale(0.95); background: rgba(56, 189, 248, 0.35); border-color: #38bdf8; }
+    .btn-gas { height: 92px; border-color: #38bdf8; }
+    .btn-brake { height: 78px; border-color: #ef4444; }
+    .btn-door { border-color: #f59e0b; }
+    .btn-door.open { background: rgba(245, 158, 11, 0.45); color: #fef08a; }
+    @media (min-width: 600px) {
+      .ctrl-btn { width: 82px; height: 78px; font-size: 16px; border-radius: 18px; }
+      .btn-gas { height: 112px; }
+      .btn-brake { height: 94px; }
+      .stop-tc { font-size: 19px; }
+      .route-badge { font-size: 21px; padding: 6px 14px; }
     }
   </style>
+  <script type="importmap">
+    { "imports": { "three": "https://unpkg.com/three@0.170.0/build/three.module.js" } }
+  </script>
 </head>
 <body>
-  <div id="game-container"></div>
-
-  <div id="hud">
-    <div class="top-zone">
-      <div class="top-bar">
-        <div class="led-display" aria-live="polite">
-          <div class="route-badge">89S</div>
-          <div class="led-stop-info">
-            <div id="led-stop-zh" class="led-stop-zh">準備出發</div>
-            <div id="led-stop-en" class="led-stop-en">READY TO DEPART</div>
-          </div>
-          <div class="led-metrics">
-            <div class="metric-box">
-              <span id="led-distance" class="metric-value">--</span>
-              <span class="metric-unit">米 m</span>
-            </div>
-            <div class="metric-box">
-              <span id="led-speed" class="metric-value">0</span>
-              <span class="metric-unit">km/h</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="unfolded-actions">
-          <button id="btn-camera" class="action-btn" type="button">視角：追尾</button>
-          <button id="btn-reset" class="action-btn" type="button">重置巴士</button>
-        </div>
+  <div id="canvas-wrap"></div>
+  <div class="hud-top">
+    <div class="led-board">
+      <div class="route-badge">89S</div>
+      <div class="stop-info">
+        <div class="stop-tc" id="stop-tc">水泉澳總站</div>
+        <div class="stop-en" id="stop-en">Shui Chuen O Bus Terminus</div>
       </div>
-
-      <div class="banner-stack">
-        <div id="dingdong-banner" class="dingdong-banner">
-          <span>🔔 叮咚</span>
-          <span id="dingdong-text">即將到達車站</span>
-        </div>
-        <div id="boarding-toast" class="boarding-toast">乘客上落中...</div>
+      <div class="metrics">
+        <div><div class="metric-val" id="dist-val">0</div><div class="metric-lbl">米 m</div></div>
+        <div><div class="metric-val" id="spd-val">0</div><div class="metric-lbl">km/h</div></div>
       </div>
     </div>
-
-    <div class="controls-row">
-      <div class="steer-cluster">
-        <button id="btn-left" class="ctrl-btn btn-steer" type="button" aria-label="左轉">
-          <span>◀</span>
-          <span class="btn-sub">左轉</span>
-        </button>
-        <button id="btn-right" class="ctrl-btn btn-steer" type="button" aria-label="右轉">
-          <span>▶</span>
-          <span class="btn-sub">右轉</span>
-        </button>
-      </div>
-
-      <div class="pedal-cluster">
-        <button id="btn-door" class="ctrl-btn btn-door" type="button" aria-label="開關門">
-          <span id="door-label">開門</span>
-          <span class="btn-sub">車門</span>
-        </button>
-        <button id="btn-brake" class="ctrl-btn btn-brake" type="button" aria-label="煞車">
-          <span>煞車</span>
-          <span class="btn-sub">BRAKE</span>
-        </button>
-        <button id="btn-gas" class="ctrl-btn btn-gas" type="button" aria-label="油門">
-          <span>油門</span>
-          <span class="btn-sub">GAS</span>
-        </button>
-      </div>
+    <div class="top-btns">
+      <button class="mini-btn" id="btn-cam">視角</button>
+      <button class="mini-btn" id="btn-reset">重置</button>
+    </div>
+  </div>
+  <div id="toast">已到站，請按「開門」讓乘客上落</div>
+  <div class="hud-bottom">
+    <div class="ctrl-group">
+      <button class="ctrl-btn" id="btn-left">◀<span>左轉</span></button>
+      <button class="ctrl-btn" id="btn-right">▶<span>右轉</span></button>
+    </div>
+    <div class="ctrl-group">
+      <button class="ctrl-btn btn-door" id="btn-door">開門<span>DOOR</span></button>
+      <button class="ctrl-btn btn-brake" id="btn-brake">煞車<span>BRAKE</span></button>
+      <button class="ctrl-btn btn-gas" id="btn-gas">油門<span>GAS</span></button>
     </div>
   </div>
 
-  <script type="module" src="./main.js?v=2"></script>
+  <script type="module">
+    import * as THREE from 'three';
+
+    const STOPS = [
+      { nameTc: '水泉澳總站', nameEn: 'Shui Chuen O Terminus', x: 0, y: 36, z: 0 },
+      { nameTc: '多石街', nameEn: 'To Shek Street', x: -110, y: 24, z: -180 },
+      { nameTc: '聖羅撒書院', nameEn: 'St. Rose of Lima College', x: -190, y: 12, z: -380 },
+      { nameTc: '圓洲角總站', nameEn: 'Yuen Chau Kok Terminus', x: -140, y: 5, z: -580 },
+      { nameTc: '愉翠苑', nameEn: 'Yu Chui Court', x: 30, y: 5, z: -690 },
+      { nameTc: '香港恒生大學', nameEn: 'Hang Seng University', x: 210, y: 10, z: -760 },
+      { nameTc: '黃泥頭巴士總站', nameEn: 'Wong Nai Tau Terminus', x: 380, y: 16, z: -900 },
+      { nameTc: '沙田醫院', nameEn: 'Shatin Hospital', x: 470, y: 12, z: -1160 },
+      { nameTc: '亞公角', nameEn: 'A Kung Kok', x: 560, y: 8, z: -1420 },
+      { nameTc: '錦駿苑', nameEn: 'Kam Chun Court', x: 690, y: 10, z: -1680 },
+      { nameTc: '耀安邨', nameEn: 'Yiu On Estate', x: 830, y: 8, z: -1940 },
+      { nameTc: '馬鞍山市中心', nameEn: 'Ma On Shan Town Centre', x: 960, y: 6, z: -2200 },
+      { nameTc: '錦英苑', nameEn: 'Kam Ying Court', x: 1120, y: 14, z: -2420 },
+      { nameTc: '耀沙路', nameEn: 'Yiu Sha Road', x: 1280, y: 8, z: -2640 },
+      { nameTc: '烏溪沙站', nameEn: 'Wu Kai Sha Station', x: 1420, y: 6, z: -2860 }
+    ];
+
+    const wrap = document.getElementById('canvas-wrap');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87ceeb);
+    scene.fog = new THREE.FogExp2(0x9bd3f0, 0.0014);
+
+    const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.3, 1200);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    wrap.appendChild(renderer.domElement);
+
+        scene.add(new THREE.HemisphereLight(0xdff4ff, 0x3b533b, 0.95));
+    const sun = new THREE.DirectionalLight(0xfff5e0, 1.2);
+    sun.position.set(120, 220, 80);
+    scene.add(sun);
+
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(6000, 6000),
+      new THREE.MeshLambertMaterial({ color: 0x4f7a4b })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(600, -1, -1400);
+    scene.add(ground);
+
+    const curve = new THREE.CatmullRomCurve3(STOPS.map(s => new THREE.Vector3(s.x, s.y, s.z)));
+    const roadPts = curve.getSpacedPoints(700);
+    const roadWidth = 9.5;
+
+    function buildRibbon(pts, halfW, yOff, color) {
+      const pos = [], idx = [];
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const next = pts[Math.min(i + 1, pts.length - 1)];
+        const prev = pts[Math.max(i - 1, 0)];
+        const tan = new THREE.Vector3().subVectors(next, prev).normalize();
+        const right = new THREE.Vector3(-tan.z, 0, tan.x).normalize();
+        pos.push(p.x - right.x * halfW, p.y + yOff, p.z - right.z * halfW);
+        pos.push(p.x + right.x * halfW, p.y + yOff, p.z + right.z * halfW);
+        if (i < pts.length - 1) {
+          const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+          idx.push(a, b, c, b, d, c);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide }));
+    }
+
+    scene.add(buildRibbon(roadPts, roadWidth / 2, 0.05, 0x2b2f36));
+    scene.add(buildRibbon(roadPts, roadWidth / 2 + 1.2, -0.02, 0x9ca3af));
+    scene.add(buildRibbon(roadPts, 0.14, 0.08, 0xf8fafc));
+
+    const poleMat = new THREE.MeshLambertMaterial({ color: 0xd91c24 });
+    const bayMat = new THREE.MeshLambertMaterial({ color: 0xfacc15, side: THREE.DoubleSide });
+    STOPS.forEach(s => {
+      const bay = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 14), bayMat);
+      bay.rotation.x = -Math.PI / 2;
+      bay.position.set(s.x, s.y + 0.09, s.z);
+      scene.add(bay);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 3.6, 8), poleMat);
+      pole.position.set(s.x + 5.5, s.y + 1.8, s.z);
+      scene.add(pole);
+    });
+
+    const bldgCount = 260;
+    const bldgs = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0xffffff }), bldgCount);
+    const dummy = new THREE.Object3D();
+    const palette = [0xe2e8f0, 0xfde68a, 0xfecaca, 0xbfdbfe, 0xd1fae5, 0xe5e7eb];
+    for (let i = 0; i < bldgCount; i++) {
+      const p = roadPts[Math.floor((i / bldgCount) * (roadPts.length - 1))];
+      const side = i % 2 === 0 ? 1 : -1;
+      const dist = 24 + (i * 17) % 42;
+      const h = 28 + ((i * 29) % 68);
+      const w = 14 + ((i * 13) % 14);
+      dummy.position.set(p.x + side * dist, p.y + h / 2 - 4, p.z + ((i % 5) - 2) * 8);
+      dummy.scale.set(w, h, w);
+      dummy.updateMatrix();
+      bldgs.setMatrixAt(i, dummy.matrix);
+      bldgs.setColorAt(i, new THREE.Color(palette[i % palette.length]));
+    }
+    scene.add(bldgs);
+    function getRoadHeightAt(x, z) {
+      let bestD = Infinity, bestI = 0;
+      for (let i = 0; i < roadPts.length; i += 2) {
+        const dx = roadPts[i].x - x, dz = roadPts[i].z - z;
+        const d = dx * dx + dz * dz;
+        if (d < bestD) { bestD = d; bestI = i; }
+      }
+      return { y: roadPts[bestI].y };
+    }
+
+    const bus = new THREE.Group();
+    const bodyRed = new THREE.MeshLambertMaterial({ color: 0xc8102e });
+    const roofGold = new THREE.MeshLambertMaterial({ color: 0xd4af37 });
+    const glassMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(2.55, 2.0, 11.8), bodyRed);
+    lower.position.y = 1.45; bus.add(lower);
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.9, 11.6), roofGold);
+    upper.position.y = 3.35; bus.add(upper);
+    const winSide = new THREE.Mesh(new THREE.BoxGeometry(2.58, 1.1, 10.6), glassMat);
+    winSide.position.y = 3.45; bus.add(winSide);
+    const winLow = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.95, 10.2), glassMat);
+    winLow.position.y = 1.75; bus.add(winLow);
+
+    const signCanvas = document.createElement('canvas');
+    signCanvas.width = 256; signCanvas.height = 64;
+    const sctx = signCanvas.getContext('2d');
+    sctx.fillStyle = '#09090b'; sctx.fillRect(0, 0, 256, 64);
+    sctx.fillStyle = '#ff9d00'; sctx.font = 'bold 34px sans-serif';
+    sctx.fillText('89S 烏溪沙站', 16, 44);
+    const signMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 0.5), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(signCanvas) }));
+    signMesh.position.set(0, 2.55, 5.92); bus.add(signMesh);
+
+    const wheelGeo = new THREE.CylinderGeometry(0.52, 0.52, 0.36, 12);
+    wheelGeo.rotateZ(Math.PI / 2);
+    const wheelMat = new THREE.MeshLambertMaterial({ color: 0x111827 });
+    [[-1.22, 3.8], [1.22, 3.8], [-1.22, -3.4], [1.22, -3.4], [-1.22, -4.6], [1.22, -4.6]].forEach(([wx, wz]) => {
+      const w = new THREE.Mesh(wheelGeo, wheelMat); w.position.set(wx, 0.52, wz); bus.add(w);
+    });
+    scene.add(bus);
+
+    const state = { x: 0, y: 36, z: 0, heading: 0, speed: 0, doorOpen: false, camMode: 0, stopIdx: 1 };
+    const input = { gas: false, brake: false, left: false, right: false };
+
+    function resetBus() {
+      const p0 = roadPts[0], p1 = roadPts[5];
+      state.x = p0.x; state.y = p0.y; state.z = p0.z;
+      state.heading = Math.atan2(p1.x - p0.x, p1.z - p0.z);
+      state.speed = 0; state.stopIdx = 1; state.doorOpen = false;
+      document.getElementById('btn-door').classList.remove('open');
+    }
+    resetBus();
+
+    function bindHold(id, key) {
+      const el = document.getElementById(id);
+      const on = e => { e.preventDefault(); input[key] = true; el.classList.add('active'); };
+      const off = e => { e.preventDefault(); input[key] = false; el.classList.remove('active'); };
+      el.addEventListener('pointerdown', on); el.addEventListener('pointerup', off);
+      el.addEventListener('pointerleave', off); el.addEventListener('pointercancel', off);
+    }
+    bindHold('btn-gas', 'gas'); bindHold('btn-brake', 'brake');
+    bindHold('btn-left', 'left'); bindHold('btn-right', 'right');
+    const toastEl = document.getElementById('toast');
+    let toastTimer = null;
+    function showToast(msg) {
+      toastEl.textContent = msg; toastEl.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2500);
+    }
+
+    document.getElementById('btn-door').addEventListener('pointerdown', e => {
+      e.preventDefault();
+      if (Math.abs(state.speed) > 1.2) { showToast('請先停車先好開門！'); return; }
+      state.doorOpen = !state.doorOpen;
+      e.currentTarget.classList.toggle('open', state.doorOpen);
+      const curStop = STOPS[state.stopIdx];
+      if (state.doorOpen && curStop) {
+        if (Math.hypot(curStop.x - state.x, curStop.z - state.z) < 28) {
+          showToast(`已到 ${curStop.nameTc} — 乘客上落中`);
+          if (state.stopIdx < STOPS.length - 1) state.stopIdx++;
+          else showToast('恭喜！已抵達終點 烏溪沙站！');
+        }
+      }
+    });
+    document.getElementById('btn-cam').addEventListener('click', () => { state.camMode = (state.camMode + 1) % 2; });
+    document.getElementById('btn-reset').addEventListener('click', resetBus);
+
+    new ResizeObserver(() => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }).observe(document.body);
+
+    let lastT = performance.now();
+    function loop(now) {
+      requestAnimationFrame(loop);
+      const dt = Math.min((now - lastT) / 1000, 0.05);
+      lastT = now;
+
+      if (state.doorOpen) { state.speed *= Math.max(0, 1 - 6 * dt); }
+      else {
+        if (input.gas) state.speed += 8.5 * dt;
+        if (input.brake) state.speed -= 14 * dt;
+        if (!input.gas && !input.brake) state.speed *= Math.max(0, 1 - 1.2 * dt);
+        state.speed = THREE.MathUtils.clamp(state.speed, -6, 22);
+      }
+
+      const steerDir = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+      if (Math.abs(state.speed) > 0.2) {
+        state.heading += steerDir * 0.95 * dt * Math.sign(state.speed) * Math.min(1, Math.abs(state.speed) / 4);
+      }
+      state.x += Math.sin(state.heading) * state.speed * dt;
+      state.z += Math.cos(state.heading) * state.speed * dt;
+
+      const road = getRoadHeightAt(state.x, state.z);
+      state.y = THREE.MathUtils.lerp(state.y, road.y, 0.25);
+      bus.position.set(state.x, state.y, state.z);
+      bus.rotation.set(0, state.heading, -steerDir * Math.min(Math.abs(state.speed) / 22, 1) * 0.04);
+
+      if (state.camMode === 0) {
+        camera.position.lerp(new THREE.Vector3(state.x - Math.sin(state.heading) * 16, state.y + 7.2, state.z - Math.cos(state.heading) * 16), 0.14);
+        camera.lookAt(state.x + Math.sin(state.heading) * 10, state.y + 2.4, state.z + Math.cos(state.heading) * 10);
+      } else {
+        camera.position.set(state.x + Math.sin(state.heading) * 5.2, state.y + 2.3, state.z + Math.cos(state.heading) * 5.2);
+        camera.lookAt(state.x + Math.sin(state.heading) * 35, state.y + 1.8, state.z + Math.cos(state.heading) * 35);
+      }
+
+      const curStop = STOPS[state.stopIdx] || STOPS[STOPS.length - 1];
+      document.getElementById('stop-tc').textContent = curStop.nameTc;
+      document.getElementById('stop-en').textContent = curStop.nameEn;
+      document.getElementById('dist-val').textContent = Math.round(Math.hypot(curStop.x - state.x, curStop.z - state.z));
+      document.getElementById('spd-val').textContent = Math.round(Math.abs(state.speed * 3.6));
+      renderer.render(scene, camera);
+    }
+    requestAnimationFrame(loop);
+  </script>
 </body>
 </html>
