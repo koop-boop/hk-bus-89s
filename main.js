@@ -1,60 +1,81 @@
 const SPOTS = [
   { name: '水泉澳多石街', lon: 114.19705, lat: 22.37352, h: 1.2, alt: 78 },
   { name: '圓洲角威院', lon: 114.20185, lat: 22.38065, h: 0.6, alt: 8 },
-  { name: '黃泥頭小瀝源路', lon: 114.21495, lat: 22.38305, h: -0.5, alt: 32 },
+  { name: '黃泥頭小瀝源路', lon: 114.21435, lat: 22.38265, h: -0.6, alt: 28 },
   { name: '馬鞍山新港城', lon: 114.23235, lat: 22.42415, h: 0.4, alt: 9 },
   { name: '烏溪沙站', lon: 114.24355, lat: 22.42895, h: 1.0, alt: 10 },
-  { name: '中環(全港測試)', lon: 114.15880, lat: 22.28360, h: 1.7, alt: 6 }
+  { name: '中環干諾道中', lon: 114.15880, lat: 22.28360, h: 1.7, alt: 6 }
 ];
 
-const setProg = (p, m) => {
-  document.getElementById('lbar').style.width = p + '%';
-  document.getElementById('lmsg').textContent = `${m} (${p}%)`;
-};
-
-const state = { lon: SPOTS[0].lon, lat: SPOTS[0].lat, alt: SPOTS[0].alt, h: SPOTS[0].h, spd: 0, cam: 0, snapUntil: 0 };
+const setProg = (p, m) => { document.getElementById('lbar').style.width = p + '%'; document.getElementById('lmsg').textContent = `${m} (${p}%)`; };
+const state = { lon: SPOTS[0].lon, lat: SPOTS[0].lat, alt: SPOTS[0].alt, h: SPOTS[0].h, spd: 0, cam: 0, snapUntil: 0, gear: 'D', park: false, d1: false, d2: false, steer: 0 };
 const inp = { gas: false, brk: false, left: false, right: false };
 
-function bind(id, k) {
+function hold(id, k) {
   const el = document.getElementById(id);
   const on = e => { e.preventDefault(); inp[k] = true; el.classList.add('on'); };
   const off = e => { e.preventDefault(); inp[k] = false; el.classList.remove('on'); };
   el.addEventListener('pointerdown', on); el.addEventListener('pointerup', off);
   el.addEventListener('pointerleave', off); el.addEventListener('pointercancel', off);
 }
-bind('gas', 'gas'); bind('brk', 'brk'); bind('left', 'left'); bind('right', 'right');
-const camNames = ['視角:追尾', '視角:司機', '視角:俯瞰'];
-document.getElementById('cam').onclick = () => {
-  state.cam = (state.cam + 1) % 3;
-  document.getElementById('cam').textContent = camNames[state.cam];
+hold('gas', 'gas'); hold('brk', 'brk'); hold('left', 'left'); hold('right', 'right');
+
+// Draggable Steering Wheel
+const wWrap = document.getElementById('wheelWrap'), wSvg = document.getElementById('wheel');
+let wActive = false, wStartX = 0;
+wWrap.addEventListener('pointerdown', e => { e.preventDefault(); wActive = true; wStartX = e.clientX; wWrap.setPointerCapture(e.pointerId); });
+wWrap.addEventListener('pointermove', e => { if (!wActive) return; state.steer = Math.max(-1, Math.min(1, (e.clientX - wStartX) / 55)); });
+const endW = () => { wActive = false; };
+wWrap.addEventListener('pointerup', endW); wWrap.addEventListener('pointercancel', endW);
+
+// Gear, Handbrake, Doors, Blinkers, Horn
+function setGear(g) {
+  state.gear = g; document.getElementById('gearTxt').textContent = g;
+  ['R', 'N', 'D'].forEach(k => document.getElementById('g' + k).classList.toggle('on', k === g));
+}
+['R', 'N', 'D'].forEach(k => document.getElementById('g' + k).onclick = () => setGear(k));
+document.getElementById('pBtn').onclick = e => {
+  state.park = !state.park; e.currentTarget.classList.toggle('p-on', state.park);
+  document.getElementById('pLight').textContent = state.park ? '(P) 手掣' : '';
 };
+['d1', 'd2'].forEach(k => document.getElementById(k).onclick = e => { state[k] = !state[k]; e.currentTarget.classList.toggle('on', state[k]); });
+document.getElementById('blL').onclick = e => { e.currentTarget.classList.toggle('blink'); document.getElementById('blR').classList.remove('blink'); };
+document.getElementById('blR').onclick = e => { e.currentTarget.classList.toggle('blink'); document.getElementById('blL').classList.remove('blink'); };
+document.getElementById('blH').onclick = e => e.currentTarget.classList.toggle('haz');
+document.getElementById('horn').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    [320, 405].forEach(f => { const o = ac.createOscillator(), g = ac.createGain(); o.type = 'sawtooth'; o.frequency.value = f; g.gain.value = 0.08; o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime + 0.25); });
+  } catch {}
+});
+
+document.getElementById('menuBtn').onclick = () => document.getElementById('drawer').classList.toggle('open');
+let useWheel = true;
+document.getElementById('modeBtn').onclick = () => {
+  useWheel = !useWheel;
+  wWrap.style.display = useWheel ? 'block' : 'none';
+  document.getElementById('btnSteer').style.display = useWheel ? 'none' : 'flex';
+};
+const camNames = ['視角:追尾', '視角:司機', '視角:俯瞰'];
+document.getElementById('cam').onclick = () => { state.cam = (state.cam + 1) % 3; document.getElementById('cam').textContent = camNames[state.cam]; };
 
 (async () => {
   try {
-    setProg(35, '初始化 3D 地球引擎');
+    setProg(35, '啟動 3D 引擎');
     const viewer = new Cesium.Viewer('cesiumBox', {
-      baseLayer: new Cesium.ImageryLayer(new Cesium.UrlTemplateImageryProvider({
-        url: 'https://mapapi.geodata.gov.hk/gs/api/v1.0.0/xyz/imagery/WGS84/{z}/{x}/{y}.png'
-      })),
-      baseLayerPicker: false, geocoder: false, homeButton: false, infoBox: false,
-      sceneModePicker: false, selectionIndicator: false, timeline: false,
-      navigationHelpButton: false, animation: false, fullscreenButton: false
+      baseLayer: new Cesium.ImageryLayer(new Cesium.UrlTemplateImageryProvider({ url: 'https://mapapi.geodata.gov.hk/gs/api/v1.0.0/xyz/imagery/WGS84/{z}/{x}/{y}.png' })),
+      baseLayerPicker: false, geocoder: false, homeButton: false, infoBox: false, sceneModePicker: false, selectionIndicator: false, timeline: false, navigationHelpButton: false, animation: false, fullscreenButton: false
     });
     viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.4);
     viewer.scene.globe.depthTestAgainstTerrain = false;
 
-    setProg(65, '串流地政總署全港 3D 實景樓宇');
-    const tileset = await Cesium.Cesium3DTileset.fromUrl(
-      'https://data.map.gov.hk/api/3d-data/3dtiles/f2/tileset.json?key=3967f8f365694e0798af3e7678509421',
-      { maximumScreenSpaceError: 10, dynamicScreenSpaceError: true }
-    );
+    setProg(65, '串流地政總署全港 3D 實景');
+    const tileset = await Cesium.Cesium3DTileset.fromUrl('https://data.map.gov.hk/api/3d-data/3dtiles/f2/tileset.json?key=3967f8f365694e0798af3e7678509421', { maximumScreenSpaceError: 10, dynamicScreenSpaceError: true });
     viewer.scene.primitives.add(tileset);
 
-    const makePos = zOff => new Cesium.CallbackProperty(() => Cesium.Cartesian3.fromDegrees(state.lon, state.lat, state.alt + zOff), false);
-    const makeOri = () => new Cesium.CallbackProperty(() => Cesium.Transforms.headingPitchRollQuaternion(
-      Cesium.Cartesian3.fromDegrees(state.lon, state.lat, state.alt), new Cesium.HeadingPitchRoll(state.h, 0, 0)
-    ), false);
-
+    const makePos = z => new Cesium.CallbackProperty(() => Cesium.Cartesian3.fromDegrees(state.lon, state.lat, state.alt + z), false);
+    const makeOri = () => new Cesium.CallbackProperty(() => Cesium.Transforms.headingPitchRollQuaternion(Cesium.Cartesian3.fromDegrees(state.lon, state.lat, state.alt), new Cesium.HeadingPitchRoll(state.h, 0, 0)), false);
     const busParts = [
       viewer.entities.add({ position: makePos(1.1), orientation: makeOri(), box: { dimensions: new Cesium.Cartesian3(2.55, 11.8, 1.9), material: Cesium.Color.fromCssColorString('#c8102e') } }),
       viewer.entities.add({ position: makePos(3.0), orientation: makeOri(), box: { dimensions: new Cesium.Cartesian3(2.50, 11.6, 1.9), material: Cesium.Color.fromCssColorString('#d9b35f') } }),
@@ -63,57 +84,50 @@ document.getElementById('cam').onclick = () => {
     ];
 
     function jumpTo(s) {
-      state.lon = s.lon; state.lat = s.lat; state.alt = s.alt; state.h = s.h; state.spd = 0;
-      state.snapUntil = performance.now() + 3500;
-      document.getElementById('st').textContent = s.name;
+      state.lon = s.lon; state.lat = s.lat; state.alt = s.alt; state.h = s.h; state.spd = 0; state.snapUntil = performance.now() + 3500;
+      document.getElementById('st').textContent = s.name; document.getElementById('drawer').classList.remove('open');
     }
-    const jWrap = document.getElementById('jumps');
-    SPOTS.forEach(s => {
-      const b = document.createElement('button');
-      b.className = 'jbtn'; b.textContent = s.name;
-      b.onclick = () => jumpTo(s);
-      jWrap.appendChild(b);
-    });
+    SPOTS.forEach(s => { const b = document.createElement('button'); b.className = 'jbtn'; b.textContent = s.name; b.onclick = () => jumpTo(s); document.getElementById('jumps').appendChild(b); });
     jumpTo(SPOTS[0]);
-
-    setProg(100, '載入完成！');
-    setTimeout(() => { document.getElementById('loading').style.display = 'none'; }, 350);
+    setProg(100, '完成！'); setTimeout(() => { document.getElementById('loading').style.display = 'none'; }, 300);
 
     let last = performance.now(), tick = 0;
     function loop(now) {
       requestAnimationFrame(loop);
       const dt = Math.min((now - last) / 1000, 0.05); last = now;
-      if (inp.gas) state.spd += 8.5 * dt;
-      if (inp.brk) state.spd -= 15 * dt;
-      if (!inp.gas && !inp.brk) state.spd *= Math.max(0, 1 - 1.4 * dt);
-      state.spd = Math.max(-6, Math.min(24, state.spd));
+      if (!wActive) state.steer = useWheel ? state.steer * Math.max(0, 1 - 6 * dt) : (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+      wSvg.style.transform = `rotate(${state.steer * 135}deg)`;
 
-      const st = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
-      if (Math.abs(state.spd) > 0.2) state.h += st * 0.85 * dt * Math.sign(state.spd) * Math.min(1, Math.abs(state.spd) / 4);
+      const locked = state.park || state.d1 || state.d2;
+      if (locked || inp.brk) state.spd *= Math.max(0, 1 - 7 * dt);
+      else if (inp.gas && state.gear === 'D') state.spd += 8.5 * dt;
+      else if (inp.gas && state.gear === 'R') state.spd -= 5.5 * dt;
+      else state.spd *= Math.max(0, 1 - 1.3 * dt);
+      state.spd = Math.max(-7, Math.min(25, state.spd));
 
-      const cosLat = Math.cos(state.lat * Math.PI / 180);
-      state.lon += (Math.sin(state.h) * state.spd * dt) / (111320 * cosLat);
+      if (Math.abs(state.spd) > 0.15) state.h += state.steer * 0.9 * dt * Math.sign(state.spd) * Math.min(1, Math.abs(state.spd) / 4);
+      state.lon += (Math.sin(state.h) * state.spd * dt) / (111320 * Math.cos(state.lat * Math.PI / 180));
       state.lat += (Math.cos(state.h) * state.spd * dt) / 110540;
 
-      const sample = viewer.scene.sampleHeight(Cesium.Cartographic.fromDegrees(state.lon, state.lat), busParts);
-      if (Number.isFinite(sample) && sample > -5 && sample < 450) {
-        if (now < state.snapUntil) state.alt = sample;
-        else if (Math.abs(sample - state.alt) < 6) state.alt += (sample - state.alt) * 0.25;
+      const smp = viewer.scene.sampleHeight(Cesium.Cartographic.fromDegrees(state.lon, state.lat), busParts);
+      if (Number.isFinite(smp) && smp > -5 && smp < 450) {
+        if (now < state.snapUntil) state.alt = smp;
+        else if (Math.abs(smp - state.alt) < 6) state.alt += (smp - state.alt) * 0.25;
       }
 
-      const zAim = state.cam === 1 ? 2.6 : 2.8;
       const range = state.cam === 0 ? 22 : (state.cam === 1 ? 0.5 : 85);
       const pitch = state.cam === 0 ? -0.32 : (state.cam === 1 ? -0.05 : -0.72);
-      const target = Cesium.Cartesian3.fromDegrees(state.lon, state.lat, state.alt + zAim);
-      viewer.camera.lookAt(target, new Cesium.HeadingPitchRange(state.h, pitch, range));
+      viewer.camera.lookAt(Cesium.Cartesian3.fromDegrees(state.lon, state.lat, state.alt + (state.cam === 1 ? 2.6 : 2.8)), new Cesium.HeadingPitchRange(state.h, pitch, range));
 
-      if (++tick % 6 === 0) {
-        document.getElementById('spd').textContent = Math.round(Math.abs(state.spd * 3.6));
-        document.getElementById('alt').textContent = `真實海拔：${Math.round(state.alt)}m`;
+      if (++tick % 3 === 0) {
+        const kmh = Math.round(Math.abs(state.spd * 3.6));
+        document.getElementById('spdNum').textContent = kmh;
+        document.getElementById('spdNeedle').setAttribute('transform', `rotate(${-130 + Math.min(kmh, 100) * 2.6} 50 50)`);
+        const rpm = Math.min(3000, 650 + (inp.gas ? 1400 : 0) + kmh * 22);
+        document.getElementById('rpmNeedle').setAttribute('transform', `rotate(${-130 + (rpm / 3000) * 260} 50 50)`);
+        document.getElementById('alt').textContent = `海拔 ${Math.round(state.alt)}m · ${locked ? '鎖定中(門/手掣)' : '可開行'}`;
       }
     }
     requestAnimationFrame(loop);
-  } catch (e) {
-    document.getElementById('lerr').textContent = '載入錯誤：' + (e.message || e);
-  }
+  } catch (e) { document.getElementById('lerr').textContent = '載入錯誤：' + (e.message || e); }
 })();
