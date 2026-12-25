@@ -1,9 +1,10 @@
 const SPOTS = [
-  { name: '水泉澳多石街', lon: 114.19725, lat: 22.37355, h: 1.4, alt: 78 },
-  { name: '圓洲角威院', lon: 114.20160, lat: 22.38020, h: 0.6, alt: 10 },
-  { name: '黃泥頭總站', lon: 114.21620, lat: 22.38340, h: -0.4, alt: 35 },
-  { name: '馬鞍山市中心', lon: 114.23140, lat: 22.42450, h: 0.3, alt: 12 },
-  { name: '烏溪沙站', lon: 114.24370, lat: 22.42880, h: 1.0, alt: 12 }
+  { name: '水泉澳多石街', lon: 114.19705, lat: 22.37352, h: 1.2, alt: 78 },
+  { name: '圓洲角威院', lon: 114.20185, lat: 22.38065, h: 0.6, alt: 8 },
+  { name: '黃泥頭小瀝源路', lon: 114.21495, lat: 22.38305, h: -0.5, alt: 32 },
+  { name: '馬鞍山新港城', lon: 114.23235, lat: 22.42415, h: 0.4, alt: 9 },
+  { name: '烏溪沙站', lon: 114.24355, lat: 22.42895, h: 1.0, alt: 10 },
+  { name: '中環(全港測試)', lon: 114.15880, lat: 22.28360, h: 1.7, alt: 6 }
 ];
 
 const setProg = (p, m) => {
@@ -11,7 +12,7 @@ const setProg = (p, m) => {
   document.getElementById('lmsg').textContent = `${m} (${p}%)`;
 };
 
-const state = { lon: SPOTS[0].lon, lat: SPOTS[0].lat, alt: SPOTS[0].alt, h: SPOTS[0].h, spd: 0, cam: 0 };
+const state = { lon: SPOTS[0].lon, lat: SPOTS[0].lat, alt: SPOTS[0].alt, h: SPOTS[0].h, spd: 0, cam: 0, snapUntil: 0 };
 const inp = { gas: false, brk: false, left: false, right: false };
 
 function bind(id, k) {
@@ -22,7 +23,11 @@ function bind(id, k) {
   el.addEventListener('pointerleave', off); el.addEventListener('pointercancel', off);
 }
 bind('gas', 'gas'); bind('brk', 'brk'); bind('left', 'left'); bind('right', 'right');
-document.getElementById('cam').onclick = () => { state.cam = (state.cam + 1) % 2; };
+const camNames = ['視角:追尾', '視角:司機', '視角:俯瞰'];
+document.getElementById('cam').onclick = () => {
+  state.cam = (state.cam + 1) % 3;
+  document.getElementById('cam').textContent = camNames[state.cam];
+};
 
 (async () => {
   try {
@@ -45,17 +50,21 @@ document.getElementById('cam').onclick = () => { state.cam = (state.cam + 1) % 2
     );
     viewer.scene.primitives.add(tileset);
 
-    const busLow = viewer.entities.add({
-      position: Cesium.Cartesian3.fromDegrees(state.lon, state.lat, state.alt + 1.1),
-      box: { dimensions: new Cesium.Cartesian3(2.55, 11.8, 2.0), material: Cesium.Color.fromCssColorString('#c8102e') }
-    });
-    const busUp = viewer.entities.add({
-      position: Cesium.Cartesian3.fromDegrees(state.lon, state.lat, state.alt + 3.0),
-      box: { dimensions: new Cesium.Cartesian3(2.50, 11.6, 1.9), material: Cesium.Color.fromCssColorString('#d9b35f') }
-    });
+    const makePos = zOff => new Cesium.CallbackProperty(() => Cesium.Cartesian3.fromDegrees(state.lon, state.lat, state.alt + zOff), false);
+    const makeOri = () => new Cesium.CallbackProperty(() => Cesium.Transforms.headingPitchRollQuaternion(
+      Cesium.Cartesian3.fromDegrees(state.lon, state.lat, state.alt), new Cesium.HeadingPitchRoll(state.h, 0, 0)
+    ), false);
+
+    const busParts = [
+      viewer.entities.add({ position: makePos(1.1), orientation: makeOri(), box: { dimensions: new Cesium.Cartesian3(2.55, 11.8, 1.9), material: Cesium.Color.fromCssColorString('#c8102e') } }),
+      viewer.entities.add({ position: makePos(3.0), orientation: makeOri(), box: { dimensions: new Cesium.Cartesian3(2.50, 11.6, 1.9), material: Cesium.Color.fromCssColorString('#d9b35f') } }),
+      viewer.entities.add({ position: makePos(3.1), orientation: makeOri(), box: { dimensions: new Cesium.Cartesian3(2.56, 10.6, 0.95), material: Cesium.Color.fromCssColorString('#0f172a') } }),
+      viewer.entities.add({ position: makePos(4.15), orientation: makeOri(), box: { dimensions: new Cesium.Cartesian3(1.6, 3.2, 0.35), material: Cesium.Color.WHITE } })
+    ];
 
     function jumpTo(s) {
       state.lon = s.lon; state.lat = s.lat; state.alt = s.alt; state.h = s.h; state.spd = 0;
+      state.snapUntil = performance.now() + 3500;
       document.getElementById('st').textContent = s.name;
     }
     const jWrap = document.getElementById('jumps');
@@ -65,9 +74,10 @@ document.getElementById('cam').onclick = () => { state.cam = (state.cam + 1) % 2
       b.onclick = () => jumpTo(s);
       jWrap.appendChild(b);
     });
+    jumpTo(SPOTS[0]);
 
-    setProg(100, '載入完成！正在清晰化周邊實景...');
-    setTimeout(() => { document.getElementById('loading').style.display = 'none'; }, 400);
+    setProg(100, '載入完成！');
+    setTimeout(() => { document.getElementById('loading').style.display = 'none'; }, 350);
 
     let last = performance.now(), tick = 0;
     function loop(now) {
@@ -85,21 +95,17 @@ document.getElementById('cam').onclick = () => { state.cam = (state.cam + 1) % 2
       state.lon += (Math.sin(state.h) * state.spd * dt) / (111320 * cosLat);
       state.lat += (Math.cos(state.h) * state.spd * dt) / 110540;
 
-      const sample = viewer.scene.sampleHeight(Cesium.Cartographic.fromDegrees(state.lon, state.lat), [busLow, busUp]);
+      const sample = viewer.scene.sampleHeight(Cesium.Cartographic.fromDegrees(state.lon, state.lat), busParts);
       if (Number.isFinite(sample) && sample > -5 && sample < 450) {
-        if (Math.abs(sample - state.alt) < 25 || state.spd === 0) state.alt += (sample - state.alt) * 0.22;
+        if (now < state.snapUntil) state.alt = sample;
+        else if (Math.abs(sample - state.alt) < 6) state.alt += (sample - state.alt) * 0.25;
       }
 
-      const posLow = Cesium.Cartesian3.fromDegrees(state.lon, state.lat, state.alt + 1.2);
-      const posUp = Cesium.Cartesian3.fromDegrees(state.lon, state.lat, state.alt + 3.1);
-      const ori = Cesium.Transforms.headingPitchRollQuaternion(posLow, new Cesium.HeadingPitchRoll(state.h, 0, 0));
-      busLow.position = posLow; busLow.orientation = ori;
-      busUp.position = posUp; busUp.orientation = ori;
-
-      const camTarget = Cesium.Cartesian3.fromDegrees(state.lon, state.lat, state.alt + (state.cam === 0 ? 3.2 : 2.8));
-      const range = state.cam === 0 ? 22 : 0.8;
-      const pitch = state.cam === 0 ? -0.26 : -0.06;
-      viewer.camera.lookAt(camTarget, new Cesium.HeadingPitchRange(state.h, pitch, range));
+      const zAim = state.cam === 1 ? 2.6 : 2.8;
+      const range = state.cam === 0 ? 22 : (state.cam === 1 ? 0.5 : 85);
+      const pitch = state.cam === 0 ? -0.32 : (state.cam === 1 ? -0.05 : -0.72);
+      const target = Cesium.Cartesian3.fromDegrees(state.lon, state.lat, state.alt + zAim);
+      viewer.camera.lookAt(target, new Cesium.HeadingPitchRange(state.h, pitch, range));
 
       if (++tick % 6 === 0) {
         document.getElementById('spd').textContent = Math.round(Math.abs(state.spd * 3.6));
