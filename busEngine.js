@@ -1,518 +1,562 @@
-<!DOCTYPE html>
-<html lang="zh-HK">
-<head>
-  <meta charset="UTF-8" />
-  <meta
-    name="viewport"
-    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
-  />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="mobile-web-app-capable" content="yes" />
-  <title>KMB 89S 3D 巴士模擬駕駛</title>
+import * as THREE from 'three';
 
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://unpkg.com/three@0.170.0/build/three.module.js"
+/* ------------------------------------------------------------------ */
+/* 常數                                                                */
+/* ------------------------------------------------------------------ */
+
+const DEFAULT_ROAD_WIDTH = 10;
+const ROAD_EXTENSION = 14;      // 路線頭尾各延長的米數，避免車尾懸空
+const PAVEMENT_WIDTH = 2.5;
+const KERB_HEIGHT = 0.15;
+const TERRAIN_DROP = 0.3;       // 地面比路面低的距離，避免地面穿過路面
+const FALL_START = 60;          // 離路多遠開始變成山坡
+const FALL_END = 110;
+const HASH_CELL = 32;
+const CITY_MIN = 12;
+const CITY_MAX = 45;
+const CHUNK_LENGTH = 500;       // 街景每 500 米一組，方便視錐剔除
+const CITY_VIEW_DISTANCE = 1400;
+
+/* ------------------------------------------------------------------ */
+/* 共用工具                                                            */
+/* ------------------------------------------------------------------ */
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function smoothstep(a, b, v) {
+  const t = clamp((v - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function approach(value, target, maxDelta) {
+  if (value < target) return Math.min(value + maxDelta, target);
+  return Math.max(value - maxDelta, target);
+}
+
+function finite(v, fallback) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+// 固定種子亂數：每次載入街景都一樣
+function createRng(seed) {
+  let a = seed >>> 0;
+  return function rng() {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function toVector3(p) {
+  if (Array.isArray(p)) {
+    return p.length >= 3
+      ? new THREE.Vector3(finite(p[0], 0), finite(p[1], 0), finite(p[2], 0))
+      : new THREE.Vector3(finite(p[0], 0), 0, finite(p[1], 0));
+  }
+  return new THREE.Vector3(finite(p.x, 0), finite(p.y, 0), finite(p.z, 0));
+}
+
+// 讀取路點，並移除水平距離太近的重複點
+function readRoadPoints(routeData) {
+  const raw = routeData && Array.isArray(routeData.roadPoints) ? routeData.roadPoints : [];
+  const points = [];
+  for (const item of raw) {
+    if (!item) continue;
+    const p = toVector3(item);
+    const last = points[points.length - 1];
+    if (last && Math.hypot(p.x - last.x, p.z - last.z) < 0.5) continue;
+    points.push(p);
+  }
+  if (points.length < 2) {
+    throw new Error('busEngine: routeData.roadPoints 至少需要 2 個不同位置的路點');
+  }
+  return points;
+}
+
+function createCanvas(width, height) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
+}
+
+function canvasTexture(canvas) {
+  const texture = new THREE.CanvasTexture(canvas);
+  if (THREE.SRGBColorSpace !== undefined) texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return texture;
+}
+
+const CJK_FONT = '"Noto Sans HK","Noto Sans TC","Noto Sans CJK TC","PingFang HK","Microsoft JhengHei",sans-serif';
+
+// 畫一行文字，過長時自動縮細
+function drawFittedText(ctx, text, x, y, maxWidth, fontSize, weight) {
+  let size = fontSize;
+  do {
+    ctx.font = `${weight} ${size}px ${CJK_FONT}`;
+    if (ctx.measureText(text).width <= maxWidth) break;
+    size -= 2;
+  } while (size > 10);
+  ctx.fillText(text, x, y, maxWidth);
+}
+
+// 將多個幾何體合併成一個（帶頂點顏色），大幅減少 Draw Call
+class GeometryBuilder {
+  constructor() {
+    this.positions = [];
+    this.normals = [];
+    this.uvs = [];
+    this.colors = [];
+    this.color = new THREE.Color();
+  }
+
+  add(geometry, colorHex, x = 0, y = 0, z = 0) {
+    const g = geometry.index ? geometry.toNonIndexed() : geometry;
+    const pos = g.attributes.position;
+    const nor = g.attributes.normal;
+    const uv = g.attributes.uv;
+    this.color.set(colorHex);
+    for (let i = 0; i < pos.count; i++) {
+      this.positions.push(pos.getX(i) + x, pos.getY(i) + y, pos.getZ(i) + z);
+      this.normals.push(nor.getX(i), nor.getY(i), nor.getZ(i));
+      this.uvs.push(uv ? uv.getX(i) : 0, uv ? uv.getY(i) : 0);
+      this.colors.push(this.color.r, this.color.g, this.color.b);
+    }
+    if (g !== geometry) g.dispose();
+    geometry.dispose();
+    return this;
+  }
+
+  box(w, h, d, colorHex, x, y, z) {
+    return this.add(new THREE.BoxGeometry(w, h, d), colorHex, x, y, z);
+  }
+
+  build() {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.normals, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uvs, 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
+    g.computeBoundingSphere();
+    return g;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 路線取樣與空間索引                                                   */
+/* ------------------------------------------------------------------ */
+
+// 將路點變成等距、平滑的中心線
+function sampleRoad(points) {
+  const first = points[0];
+  const second = points[1];
+  const last = points[points.length - 1];
+  const beforeLast = points[points.length - 2];
+
+  const startLen = Math.hypot(second.x - first.x, second.z - first.z);
+  const endLen = Math.hypot(last.x - beforeLast.x, last.z - beforeLast.z);
+  const head = new THREE.Vector3(
+    first.x - ((second.x - first.x) / startLen) * ROAD_EXTENSION,
+    first.y,
+    first.z - ((second.z - first.z) / startLen) * ROAD_EXTENSION
+  );
+  const tail = new THREE.Vector3(
+    last.x + ((last.x - beforeLast.x) / endLen) * ROAD_EXTENSION,
+    last.y,
+    last.z + ((last.z - beforeLast.z) / endLen) * ROAD_EXTENSION
+  );
+  const control = [head, ...points, tail];
+
+  const curve = new THREE.CatmullRomCurve3(control, false, 'centripetal');
+  const dense = [];
+  const segments = control.length - 1;
+  for (let i = 0; i < segments; i++) {
+    const length = control[i].distanceTo(control[i + 1]);
+    const divisions = clamp(Math.ceil(length / 1.5), 4, 400);
+    for (let k = 0; k < divisions; k++) {
+      dense.push(curve.getPoint((i + k / divisions) / segments, new THREE.Vector3()));
+    }
+  }
+  dense.push(tail.clone());
+
+  const cumulative = new Float64Array(dense.length);
+  for (let i = 1; i < dense.length; i++) {
+    cumulative[i] = cumulative[i - 1] +
+      Math.hypot(dense[i].x - dense[i - 1].x, dense[i].z - dense[i - 1].z);
+  }
+
+  const total = cumulative[dense.length - 1];
+  const count = Math.max(8, Math.ceil(total / Math.max(2.5, total / 5000)) + 1);
+  const step = total / (count - 1);
+
+  const xs = new Float64Array(count);
+  const ys = new Float64Array(count);
+  const zs = new Float64Array(count);
+  let j = 0;
+  for (let i = 0; i < count; i++) {
+    const s = i * step;
+    while (j < dense.length - 2 && cumulative[j + 1] < s) j++;
+    const span = cumulative[j + 1] - cumulative[j];
+    const t = span > 1e-9 ? clamp((s - cumulative[j]) / span, 0, 1) : 0;
+    xs[i] = dense[j].x + (dense[j + 1].x - dense[j].x) * t;
+    ys[i] = dense[j].y + (dense[j + 1].y - dense[j].y) * t;
+    zs[i] = dense[j].z + (dense[j + 1].z - dense[j].z) * t;
+  }
+
+  // 輕微平滑高度，令上落斜的坡度變化更自然
+  const reach = Math.max(1, Math.round(8 / step));
+  for (let pass = 0; pass < 2; pass++) {
+    const source = ys.slice();
+    for (let i = 0; i < count; i++) {
+      const r = Math.min(reach, i, count - 1 - i);
+      let sum = 0;
+      for (let k = i - r; k <= i + r; k++) sum += source[k];
+      ys[i] = sum / (r * 2 + 1);
+    }
+  }
+
+  // 每個取樣點的單位切線（XZ 平面）；左方向量 = (tz, -tx)
+  const tx = new Float64Array(count);
+  const tz = new Float64Array(count);
+  let minY = Infinity;
+  for (let i = 0; i < count; i++) {
+    const a = Math.max(0, i - 1);
+    const b = Math.min(count - 1, i + 1);
+    const dx = xs[b] - xs[a];
+    const dz = zs[b] - zs[a];
+    const len = Math.hypot(dx, dz) || 1;
+    tx[i] = dx / len;
+    tz[i] = dz / len;
+    if (ys[i] < minY) minY = ys[i];
+  }
+
+  return { xs, ys, zs, tx, tz, count, step, total, minY };
+}
+
+function hashKey(cx, cz) {
+  return (cx + 32768) * 65536 + (cz + 32768);
+}
+
+// 用網格雜湊快速搵最近路段；結果寫入同一個物件，避免每幀產生垃圾
+function createRoadQuery(road) {
+  const { xs, ys, zs, count } = road;
+  const grid = new Map();
+  for (let i = 0; i < count - 1; i++) {
+    const x0 = Math.floor(Math.min(xs[i], xs[i + 1]) / HASH_CELL);
+    const x1 = Math.floor(Math.max(xs[i], xs[i + 1]) / HASH_CELL);
+    const z0 = Math.floor(Math.min(zs[i], zs[i + 1]) / HASH_CELL);
+    const z1 = Math.floor(Math.max(zs[i], zs[i + 1]) / HASH_CELL);
+    for (let cx = x0; cx <= x1; cx++) {
+      for (let cz = z0; cz <= z1; cz++) {
+        const key = hashKey(cx, cz);
+        const list = grid.get(key);
+        if (list) list.push(i);
+        else grid.set(key, [i]);
       }
     }
-  </script>
+  }
 
-  <style>
-    :root {
-      --kmb-red: #d91c24;
-      --led-amber: #ff9d00;
-      --led-glow: rgba(255, 157, 0, 0.7);
-      --panel-bg: rgba(14, 18, 24, 0.82);
-      --panel-border: rgba(255, 255, 255, 0.16);
-      --btn-bg: rgba(22, 28, 38, 0.78);
-      --btn-active: rgba(255, 157, 0, 0.35);
-      --safe-top: env(safe-area-inset-top, 0px);
-      --safe-bottom: env(safe-area-inset-bottom, 0px);
-      --safe-left: env(safe-area-inset-left, 0px);
-      --safe-right: env(safe-area-inset-right, 0px);
-    }
+  const result = { index: -1, t: 0, distance: Infinity, height: 0 };
 
-    * {
-      box-sizing: border-box;
-      -webkit-tap-highlight-color: transparent;
-      user-select: none;
-      -webkit-user-select: none;
-      -webkit-touch-callout: none;
-    }
+  // hintY：可選，目前高度；天橋與橋下道路重疊時用來揀返同一層
+  // skipCenter / skipRange：可選，略過某段附近的路段（用來搵另一條分支）
+  return function query(x, z, hintY, skipCenter = -1, skipRange = 0) {
+    const useHint = Number.isFinite(hintY);
+    const cx = Math.floor(x / HASH_CELL);
+    const cz = Math.floor(z / HASH_CELL);
+    let best = Infinity;
+    result.index = -1;
+    result.distance = Infinity;
 
-    html,
-    body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background-color: #0b0f14;
-      font-family: -apple-system, BlinkMacSystemFont, "PingFang HK", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
-      touch-action: none;
-      overscroll-behavior: none;
-    }
-
-    #game-container {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      touch-action: none;
-    }
-
-    #game-container canvas {
-      display: block;
-      width: 100%;
-      height: 100%;
-      touch-action: none;
-    }
-
-    /* HUD 疊加層 */
-    #hud {
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      padding:
-        calc(10px + var(--safe-top))
-        calc(10px + var(--safe-right))
-        calc(14px + var(--safe-bottom))
-        calc(10px + var(--safe-left));
-      z-index: 10;
-    }
-
-    /* 頂部區域：LED 電子報站條 + 右上展開模式工具欄 */
-    .top-bar {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 10px;
-      width: 100%;
-    }
-
-    /* 九巴橙色 LED 電子報站條 */
-    .led-display {
-      flex: 1;
-      min-width: 0;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 8px 12px;
-      background: linear-gradient(180deg, #161616 0%, #090909 100%);
-      border: 2px solid #2e2e2e;
-      border-radius: 10px;
-      box-shadow:
-        0 6px 18px rgba(0, 0, 0, 0.55),
-        inset 0 0 10px rgba(0, 0, 0, 0.9);
-      pointer-events: auto;
-    }
-
-    .route-badge {
-      flex-shrink: 0;
-      background: var(--kmb-red);
-      color: #ffffff;
-      font-weight: 800;
-      font-size: 16px;
-      letter-spacing: 0.5px;
-      padding: 4px 8px;
-      border-radius: 6px;
-      box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.25);
-    }
-
-    .led-stop-info {
-      flex: 1;
-      min-width: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      overflow: hidden;
-    }
-
-    .led-stop-zh {
-      color: var(--led-amber);
-      font-size: 15px;
-      font-weight: 700;
-      letter-spacing: 1px;
-      text-shadow: 0 0 8px var(--led-glow);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .led-stop-en {
-      color: #ffb84d;
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: 0.4px;
-      opacity: 0.9;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .led-metrics {
-      flex-shrink: 0;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding-left: 8px;
-      border-left: 1px solid rgba(255, 157, 0, 0.25);
-      font-variant-numeric: tabular-nums;
-    }
-
-    .metric-box {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-end;
-      line-height: 1.1;
-    }
-
-    .metric-value {
-      color: var(--led-amber);
-      font-size: 16px;
-      font-weight: 800;
-      text-shadow: 0 0 8px var(--led-glow);
-    }
-
-    .metric-unit {
-      color: rgba(255, 184, 77, 0.78);
-      font-size: 10px;
-      font-weight: 600;
-    }
-
-    /* 右上展開內屏專用功能按鈕（窄屏隱藏） */
-    .unfolded-actions {
-      display: none;
-      flex-shrink: 0;
-      gap: 8px;
-      pointer-events: auto;
-    }
-
-    .action-btn {
-      height: 46px;
-      padding: 0 14px;
-      border-radius: 10px;
-      border: 1px solid var(--panel-border);
-      background: var(--panel-bg);
-      color: #f3f4f6;
-      font-size: 13px;
-      font-weight: 700;
-      cursor: pointer;
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      transition: transform 0.08s ease, background-color 0.12s ease;
-    }
-
-    .action-btn:active,
-    .action-btn.is-active {
-      transform: scale(0.96);
-      background: rgba(255, 157, 0, 0.28);
-      border-color: var(--led-amber);
-    }
-
-    /* 中央狀態提示與展開內屏「叮咚」到站橫幅 */
-    .banner-stack {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 8px;
-      margin-top: 8px;
-      width: 100%;
-    }
-
-    .dingdong-banner {
-      display: none;
-      align-items: center;
-      gap: 10px;
-      padding: 8px 18px;
-      border-radius: 999px;
-      background: linear-gradient(90deg, rgba(217, 28, 36, 0.92), rgba(255, 136, 0, 0.92));
-      color: #ffffff;
-      font-size: 14px;
-      font-weight: 800;
-      letter-spacing: 0.6px;
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-      border: 1px solid rgba(255, 255, 255, 0.35);
-      opacity: 0;
-      transform: translateY(-8px);
-      transition: opacity 0.2s ease, transform 0.2s ease;
-    }
-
-    .dingdong-banner.visible {
-      opacity: 1;
-      transform: translateY(0);
-    }
-
-    .boarding-toast {
-      padding: 8px 16px;
-      border-radius: 10px;
-      background: rgba(16, 120, 68, 0.92);
-      border: 1px solid rgba(134, 239, 172, 0.55);
-      color: #ffffff;
-      font-size: 14px;
-      font-weight: 700;
-      letter-spacing: 0.6px;
-      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
-      opacity: 0;
-      transform: scale(0.95);
-      transition: opacity 0.18s ease, transform 0.18s ease;
-    }
-
-    .boarding-toast.visible {
-      opacity: 1;
-      transform: scale(1);
-    }
-
-    /* 底部觸控駕駛艙（摺疊外屏簡潔佈局） */
-    .controls-row {
-      display: flex;
-      align-items: flex-end;
-      justify-content: space-between;
-      width: 100%;
-      gap: 12px;
-      pointer-events: none;
-    }
-
-    .steer-cluster,
-    .pedal-cluster {
-      display: flex;
-      align-items: flex-end;
-      gap: 10px;
-      pointer-events: auto;
-    }
-
-    .ctrl-btn {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 3px;
-      border-radius: 16px;
-      border: 1.5px solid var(--panel-border);
-      background: var(--btn-bg);
-      color: #f8fafc;
-      font-weight: 700;
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.42);
-      touch-action: none;
-      transition: transform 0.06s ease, background-color 0.08s ease, border-color 0.08s ease;
-    }
-
-    .ctrl-btn.pressed {
-      transform: scale(0.94);
-      background: var(--btn-active);
-      border-color: var(--led-amber);
-    }
-
-    .btn-steer {
-      width: 68px;
-      height: 68px;
-      font-size: 24px;
-    }
-
-    .btn-door {
-      width: 64px;
-      height: 64px;
-      font-size: 13px;
-      border-color: rgba(255, 184, 77, 0.45);
-    }
-
-    .btn-door.door-open {
-      background: rgba(22, 163, 74, 0.78);
-      border-color: #86efac;
-    }
-
-    .btn-brake {
-      width: 66px;
-      height: 76px;
-      font-size: 14px;
-      border-color: rgba(239, 68, 68, 0.55);
-    }
-
-    .btn-brake.pressed {
-      background: rgba(220, 38, 38, 0.65);
-      border-color: #fca5a5;
-    }
-
-    .btn-gas {
-      width: 68px;
-      height: 92px;
-      font-size: 15px;
-      border-color: rgba(56, 189, 248, 0.55);
-    }
-
-    .btn-gas.pressed {
-      background: rgba(2, 132, 199, 0.65);
-      border-color: #7dd3fc;
-    }
-
-    .btn-sub {
-      font-size: 10px;
-      opacity: 0.75;
-      font-weight: 600;
-    }
-
-    /* Samsung Galaxy Z Fold 8 展開內屏（寬度 > 600px） */
-    @media (min-width: 601px) {
-      #hud {
-        padding:
-          calc(14px + var(--safe-top))
-          calc(20px + var(--safe-right))
-          calc(22px + var(--safe-bottom))
-          calc(20px + var(--safe-left));
+    for (let ring = 0; ring <= 5; ring++) {
+      for (let gx = cx - ring; gx <= cx + ring; gx++) {
+        const onSide = gx === cx - ring || gx === cx + ring;
+        const stride = onSide || ring === 0 ? 1 : ring * 2;
+        for (let gz = cz - ring; gz <= cz + ring; gz += stride) {
+          const list = grid.get(hashKey(gx, gz));
+          if (!list) continue;
+          for (let n = 0; n < list.length; n++) {
+            const i = list[n];
+            if (skipCenter >= 0 && Math.abs(i - skipCenter) < skipRange) continue;
+            const dx = xs[i + 1] - xs[i];
+            const dz = zs[i + 1] - zs[i];
+            const len2 = dx * dx + dz * dz;
+            const t = len2 > 0
+              ? clamp(((x - xs[i]) * dx + (z - zs[i]) * dz) / len2, 0, 1)
+              : 0;
+            const ex = xs[i] + dx * t - x;
+            const ez = zs[i] + dz * t - z;
+            const d2 = ex * ex + ez * ez;
+            if (d2 >= best) continue;
+            const h = ys[i] + (ys[i + 1] - ys[i]) * t;
+            let score = d2;
+            if (useHint) {
+              const gap = Math.max(0, Math.abs(h - hintY) - 2);
+              score += gap * gap * 4;
+            }
+            if (score < best) {
+              best = score;
+              result.index = i;
+              result.t = t;
+              result.distance = Math.sqrt(d2);
+              result.height = h;
+            }
+          }
+        }
       }
+      if (Math.sqrt(best) <= ring * HASH_CELL) break;
+    }
+    return result;
+  };
+}
 
-      .led-display {
-        max-width: 640px;
-        padding: 10px 16px;
-        gap: 14px;
-      }
+/* ------------------------------------------------------------------ */
+/* 路面、行人路、地面                                                   */
+/* ------------------------------------------------------------------ */
 
-      .route-badge {
-        font-size: 20px;
-        padding: 6px 12px;
-      }
+function createRoadTexture(roadWidth) {
+  const size = 512;
+  const canvas = createCanvas(size, size);
+  const ctx = canvas.getContext('2d');
+  const rng = createRng(89);
 
-      .led-stop-zh {
-        font-size: 19px;
-      }
+  ctx.fillStyle = '#3b3d41';
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 5000; i++) {
+    const shade = 48 + Math.floor(rng() * 32);
+    ctx.fillStyle = `rgba(${shade},${shade},${shade + 3},0.55)`;
+    ctx.fillRect(rng() * size, rng() * size, 2, 2);
+  }
 
-      .led-stop-en {
-        font-size: 13px;
-      }
+  const px = size / roadWidth;
+  ctx.fillStyle = '#f2f2ee';
+  const edge = 0.18 * px;
+  ctx.fillRect(0.25 * px, 0, edge, size);                 // 左路邊線
+  ctx.fillRect(size - 0.25 * px - edge, 0, edge, size);   // 右路邊線
+  const dash = 0.16 * px;
+  ctx.fillRect(size / 2 - dash / 2, size * 0.28, dash, size * 0.44); // 中間虛線
 
-      .metric-value {
-        font-size: 21px;
-      }
+  const texture = canvasTexture(canvas);
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  return texture;
+}
 
-      .metric-unit {
-        font-size: 11px;
-      }
+function buildRoadMesh(road, halfWidth) {
+  const { xs, ys, zs, tx, tz, count, step } = road;
+  const positions = new Float32Array(count * 6);
+  const uvs = new Float32Array(count * 4);
+  const indices = new Uint32Array((count - 1) * 6);
 
-      .unfolded-actions {
-        display: flex;
-        align-items: center;
-      }
+  for (let i = 0; i < count; i++) {
+    const lx = tz[i] * halfWidth;
+    const lz = -tx[i] * halfWidth;
+    positions.set([xs[i] + lx, ys[i], zs[i] + lz, xs[i] - lx, ys[i], zs[i] - lz], i * 6);
+    const v = (i * step) / 9;
+    uvs.set([0, v, 1, v], i * 4);
+    if (i < count - 1) {
+      const a = i * 2;
+      indices.set([a, a + 1, a + 2, a + 1, a + 3, a + 2], i * 6);
+    }
+  }
 
-      .dingdong-banner {
-        display: flex;
-        font-size: 16px;
-        padding: 10px 24px;
-      }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.computeVertexNormals();
 
-      .steer-cluster,
-      .pedal-cluster {
-        gap: 16px;
-      }
+  const mesh = new THREE.Mesh(
+    geometry,
+    new THREE.MeshLambertMaterial({ map: createRoadTexture(halfWidth * 2) })
+  );
+  mesh.name = 'Road';
+  mesh.receiveShadow = true;
+  return mesh;
+}
 
-      .btn-steer {
-        width: 96px;
-        height: 96px;
-        font-size: 32px;
-        border-radius: 22px;
-      }
+function buildPavement(road, query, halfWidth) {
+  const { xs, ys, zs, tx, tz, count } = road;
+  const outer = halfWidth + PAVEMENT_WIDTH;
+  const kerb = new THREE.Color(0x8d8f90);
+  const top = new THREE.Color(0xa9a7a0);
+  const wall = new THREE.Color(0x77756f);
+  // 每條帶由左至右排列：[左偏移, 左高度, 右偏移, 右高度, 顏色]（偏移正數 = 左邊）
+  const leftStrips = [
+    [outer, -1.5, outer, KERB_HEIGHT, wall],
+    [outer, KERB_HEIGHT, halfWidth, KERB_HEIGHT, top],
+    [halfWidth, KERB_HEIGHT, halfWidth, -0.02, kerb]
+  ];
+  const rightStrips = [
+    [-halfWidth, -0.02, -halfWidth, KERB_HEIGHT, kerb],
+    [-halfWidth, KERB_HEIGHT, -outer, KERB_HEIGHT, top],
+    [-outer, KERB_HEIGHT, -outer, -1.5, wall]
+  ];
 
-      .btn-door {
-        width: 92px;
-        height: 92px;
-        font-size: 16px;
-        border-radius: 20px;
-      }
+  const positions = [];
+  const colors = [];
+  const indices = [];
 
-      .btn-brake {
-        width: 94px;
-        height: 112px;
-        font-size: 18px;
-        border-radius: 20px;
-      }
-
-      .btn-gas {
-        width: 98px;
-        height: 136px;
-        font-size: 19px;
-        border-radius: 20px;
-      }
-
-      .btn-sub {
-        font-size: 12px;
+  const emitSide = (strips, sign) => {
+    // 路線自己交叉或急彎內側時，略過會壓住另一段馬路的行人路
+    const open = new Uint8Array(count);
+    for (let i = 0; i < count; i++) {
+      const o = sign * (halfWidth + 1.5);
+      open[i] = query(xs[i] + tz[i] * o, zs[i] - tx[i] * o, ys[i]).distance > halfWidth + 0.5 ? 1 : 0;
+    }
+    for (const [oa, ha, ob, hb, color] of strips) {
+      const base = positions.length / 3;
+      for (let i = 0; i < count; i++) {
+        positions.push(
+          xs[i] + tz[i] * oa, ys[i] + ha, zs[i] - tx[i] * oa,
+          xs[i] + tz[i] * ob, ys[i] + hb, zs[i] - tx[i] * ob
+        );
+        colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
+        if (i < count - 1 && open[i] && open[i + 1]) {
+          const a = base + i * 2;
+          indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        }
       }
     }
-  </style>
-</head>
-<body>
-  <div id="game-container"></div>
+  };
+  emitSide(leftStrips, 1);
+  emitSide(rightStrips, -1);
 
-  <div id="hud">
-    <div class="top-zone">
-      <div class="top-bar">
-        <div class="led-display" aria-live="polite">
-          <div class="route-badge">89S</div>
-          <div class="led-stop-info">
-            <div id="led-stop-zh" class="led-stop-zh">準備出發</div>
-            <div id="led-stop-en" class="led-stop-en">READY TO DEPART</div>
-          </div>
-          <div class="led-metrics">
-            <div class="metric-box">
-              <span id="led-distance" class="metric-value">--</span>
-              <span class="metric-unit">米 m</span>
-            </div>
-            <div class="metric-box">
-              <span id="led-speed" class="metric-value">0</span>
-              <span class="metric-unit">km/h</span>
-            </div>
-          </div>
-        </div>
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  mesh.name = 'Pavement';
+  mesh.receiveShadow = true;
+  return mesh;
+}
 
-        <div class="unfolded-actions">
-          <button id="btn-camera" class="action-btn" type="button">視角：追尾</button>
-          <button id="btn-reset" class="action-btn" type="button">重置巴士</button>
-        </div>
-      </div>
+function createTerrainHeight(road, query, baseY) {
+  const skipRange = Math.ceil(80 / road.step);
+  return function terrainHeight(x, z) {
+    const near = query(x, z);
+    if (near.index < 0) return baseY - 1;
+    const distance = near.distance;
+    let height = near.height;
+    // 附近有另一條較低的路（例如橋底）時，地面跟低嗰條
+    const other = query(x, z, undefined, near.index, skipRange);
+    if (other.index >= 0 && other.distance < 26 && other.height < height) height = other.height;
+    height -= TERRAIN_DROP;
+    const fall = smoothstep(FALL_START, FALL_END, distance);
+    return height + (baseY - 1 - height) * fall;
+  };
+}
 
-      <div class="banner-stack">
-        <div id="dingdong-banner" class="dingdong-banner">
-          <span>🔔 叮咚</span>
-          <span id="dingdong-text">即將到達車站</span>
-        </div>
-        <div id="boarding-toast" class="boarding-toast">乘客上落中...</div>
-      </div>
-    </div>
+function buildTerrain(road, query, terrainHeight, baseY) {
+  const { xs, zs, count, step, total } = road;
+  const cell = Math.max(10, total / 1500);
+  const radius = Math.ceil((FALL_END + 10) / cell);
+  const nodes = new Map();
+  const positions = [];
+  const colors = [];
+  const indices = [];
+  const nearColor = new THREE.Color(0x98988c);
+  const grassColor = new THREE.Color(0x6f9a58);
+  const hillColor = new THREE.Color(0x4f7d45);
+  const color = new THREE.Color();
 
-    <div class="controls-row">
-      <div class="steer-cluster">
-        <button id="btn-left" class="ctrl-btn btn-steer" type="button" aria-label="左轉">
-          <span>◀</span>
-          <span class="btn-sub">左轉</span>
-        </button>
-        <button id="btn-right" class="ctrl-btn btn-steer" type="button" aria-label="右轉">
-          <span>▶</span>
-          <span class="btn-sub">右轉</span>
-        </button>
-      </div>
+  const stride = Math.max(1, Math.floor(cell / step));
+  for (let i = 0; i < count; i += stride) {
+    const cx = Math.round(xs[i] / cell);
+    const cz = Math.round(zs[i] / cell);
+    for (let gx = cx - radius; gx <= cx + radius; gx++) {
+      for (let gz = cz - radius; gz <= cz + radius; gz++) {
+        const dx = gx - cx;
+        const dz = gz - cz;
+        if (dx * dx + dz * dz > radius * radius) continue;
+        const key = hashKey(gx, gz);
+        if (nodes.has(key)) continue;
+        nodes.set(key, { gx, gz, index: nodes.size });
+      }
+    }
+  }
 
-      <div class="pedal-cluster">
-        <button id="btn-door" class="ctrl-btn btn-door" type="button" aria-label="開關門">
-          <span id="door-label">開門</span>
-          <span class="btn-sub">車門</span>
-        </button>
-        <button id="btn-brake" class="ctrl-btn btn-brake" type="button" aria-label="煞車">
-          <span>煞車</span>
-          <span class="btn-sub">BRAKE</span>
-        </button>
-        <button id="btn-gas" class="ctrl-btn btn-gas" type="button" aria-label="油門">
-          <span>油門</span>
-          <span class="btn-sub">GAS</span>
-        </button>
-      </div>
-    </div>
-  </div>
+  for (const node of nodes.values()) {
+    const x = node.gx * cell;
+    const z = node.gz * cell;
+    positions.push(x, terrainHeight(x, z), z);
+    const distance = Math.min(query(x, z).distance, 1000);
+    color.copy(nearColor).lerp(grassColor, smoothstep(10, 26, distance));
+    color.lerp(hillColor, smoothstep(45, 90, distance));
+    const shade = 0.94 + 0.12 * Math.abs(Math.sin(node.gx * 12.9898 + node.gz * 78.233));
+    colors.push(color.r * shade, color.g * shade, color.b * shade);
+  }
 
-  <script type="module" src="./main.js"></script>
-</body>
-</html>
+  for (const node of nodes.values()) {
+    const b = nodes.get(hashKey(node.gx + 1, node.gz));
+    const c = nodes.get(hashKey(node.gx, node.gz + 1));
+    const d = nodes.get(hashKey(node.gx + 1, node.gz + 1));
+    if (b && c && d) indices.push(node.index, c.index, b.index, b.index, c.index, d.index);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const terrain = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  terrain.name = 'Terrain';
+  terrain.receiveShadow = true;
+
+  // 遠景大地面，填滿地平線
+  geometry.computeBoundingSphere();
+  const sphere = geometry.boundingSphere;
+  const planeGeometry = new THREE.CircleGeometry(sphere.radius + 3000, 48);
+  planeGeometry.rotateX(-Math.PI / 2);
+  const plane = new THREE.Mesh(planeGeometry, new THREE.MeshLambertMaterial({ color: 0x5f8a5a }));
+  plane.name = 'FarGround';
+  plane.position.set(sphere.center.x, baseY, sphere.center.z);
+
+  return [terrain, plane];
+}
+
+/* ------------------------------------------------------------------ */
+/* 巴士站                                                              */
+/* ------------------------------------------------------------------ */
+
+function getStopName(stop, index) {
+  const name = stop.name ?? stop.nameTc ?? stop.name_tc ?? stop.nameZh ?? stop.title;
+  if (name && typeof name === 'object') {
+    return String(name.tc ?? name.zh ?? name.en ?? `巴士站 ${index + 1}`);
+  }
+  return name ? String(name) : `巴士站 ${index + 1}`;
+}
+
+// 計算巴士站在路線上的距離（米）
+function getStopDistance(stop, index, stopCount, road, query, roadPoints) {
+  const project = (p) => {
+    const hit = query(p.x, p.z, Number.isFinite(p.y) ? p.y : undefined);
+    if (hit.index >= 0) return (hit.index + hit.t) * road.step;
+    // 離路太遠時，直接逐點比較
+    let best = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < road.count; i++) {
+      const d = (road.xs[i] - p.x) ** 2 + (road.zs[i] - p.z) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    return best * road.step;
+  };
+
+  const innerLength = road.total - ROAD_EXTENSION * 2;
+  const position = stop.position ?? stop.pos;
+  const pointIndex = stop.pointIndex ?? stop.roadPointIndex;
+  let s;
+  if (Number.isFinite(stop.x) && Number.isFinite(stop.z)) {
+    s = project(stop);
+  } else if (Array.isArray(stop)) {
+    s = project(toVector3(stop));
+  } else if (position) 
