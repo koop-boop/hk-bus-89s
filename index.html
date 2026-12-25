@@ -3,72 +3,62 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>KMB 89S 真實香港 3D</title>
+  <title>KMB 89S 地政總署真實 3D 街景</title>
+  <link href="https://cesium.com/downloads/cesiumjs/releases/1.124/Build/Cesium/Widgets/widgets.css" rel="stylesheet" />
+  <script src="https://cesium.com/downloads/cesiumjs/releases/1.124/Build/Cesium/Cesium.js"></script>
   <style>
     * { box-sizing: border-box; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0f172a; font-family: -apple-system, "Noto Sans TC", sans-serif; touch-action: none; }
-    #wrap { position: fixed; inset: 0; }
-    .top { position: fixed; top: 10px; left: 10px; right: 10px; display: flex; gap: 8px; z-index: 10; pointer-events: none; align-items: flex-start; }
-    .led { flex: 1; background: rgba(12,16,24,.88); border: 1.5px solid #334155; border-radius: 12px; padding: 8px 12px; display: flex; align-items: center; gap: 10px; backdrop-filter: blur(6px); }
-    .badge { background: #c8102e; color: #fff; font-weight: 900; font-size: 18px; padding: 5px 10px; border-radius: 8px; }
+    html, body, #cesiumBox { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0f172a; font-family: -apple-system, "Noto Sans TC", sans-serif; touch-action: none; }
+    .cesium-viewer-bottom { display: none !important; }
+    .top { position: fixed; top: 10px; left: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; z-index: 20; pointer-events: none; }
+    .row { display: flex; gap: 6px; align-items: center; }
+    .led { flex: 1; background: rgba(12,16,24,.88); border: 1.5px solid #334155; border-radius: 12px; padding: 7px 11px; display: flex; align-items: center; gap: 10px; }
+    .badge { background: #c8102e; color: #fff; font-weight: 900; font-size: 17px; padding: 4px 9px; border-radius: 7px; }
     .info { flex: 1; min-width: 0; }
-    .st { color: #ff9d00; font-weight: 800; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .rd { color: #94a3b8; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .spd { text-align: right; border-left: 1px solid #334155; padding-left: 10px; }
-    .spd b { color: #ff9d00; font-size: 19px; display: block; line-height: 1; }
+    .st { color: #ff9d00; font-weight: 800; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sub { color: #94a3b8; font-size: 10px; }
+    .spd { text-align: right; border-left: 1px solid #334155; padding-left: 9px; }
+    .spd b { color: #ff9d00; font-size: 18px; display: block; line-height: 1; }
     .spd span { color: #94a3b8; font-size: 10px; }
-    .right-col { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; pointer-events: auto; }
-    .btns { display: flex; gap: 6px; }
-    .mbtn { background: rgba(15,23,42,.88); color: #f8fafc; border: 1.5px solid #475569; border-radius: 9px; padding: 7px 11px; font-size: 12px; font-weight: 700; }
-    #minimap { width: 110px; height: 110px; border-radius: 12px; border: 1.5px solid #475569; background: rgba(15,23,42,.82); }
-    #loading { position: fixed; inset: 0; background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 50; font-size: 15px; gap: 8px; }
-    .bot { position: fixed; left: 12px; right: 12px; bottom: 14px; display: flex; justify-content: space-between; align-items: flex-end; z-index: 10; pointer-events: none; }
+    .mbtn { pointer-events: auto; background: rgba(15,23,42,.88); color: #f8fafc; border: 1.5px solid #475569; border-radius: 9px; padding: 7px 10px; font-size: 12px; font-weight: 700; }
+    .jumps { display: flex; gap: 5px; overflow-x: auto; pointer-events: auto; }
+    .jbtn { background: rgba(15,23,42,.82); color: #e2e8f0; border: 1px solid #475569; border-radius: 99px; padding: 4px 10px; font-size: 11px; white-space: nowrap; }
+    .bot { position: fixed; left: 12px; right: 12px; bottom: 14px; display: flex; justify-content: space-between; align-items: flex-end; z-index: 20; pointer-events: none; }
     .grp { display: flex; gap: 10px; pointer-events: auto; align-items: flex-end; }
-    .cbtn { width: 66px; height: 66px; border-radius: 16px; background: rgba(15,23,42,.82); border: 2px solid #475569; color: #f8fafc; display: flex; flex-direction: column; align-items: center; justify-content: center; font-weight: 800; font-size: 14px; }
+    .cbtn { width: 66px; height: 66px; border-radius: 16px; background: rgba(15,23,42,.84); border: 2px solid #475569; color: #f8fafc; display: flex; flex-direction: column; align-items: center; justify-content: center; font-weight: 800; font-size: 14px; }
     .cbtn span { font-size: 10px; color: #94a3b8; }
-    .cbtn.on { background: rgba(56,189,248,.35); border-color: #38bdf8; transform: scale(.95); }
+    .cbtn.on { background: rgba(56,189,248,.38); border-color: #38bdf8; transform: scale(.95); }
     .gas { height: 92px; border-color: #38bdf8; }
     .brk { height: 78px; border-color: #ef4444; }
-    @media (min-width: 600px) {
-      .cbtn { width: 82px; height: 78px; font-size: 16px; }
-      .gas { height: 112px; } .brk { height: 94px; }
-      #minimap { width: 148px; height: 148px; }
-    }
+    #credit { position: fixed; bottom: 2px; left: 50%; transform: translateX(-50%); font-size: 9px; color: rgba(255,255,255,.75); text-shadow: 0 1px 2px #000; z-index: 20; pointer-events: none; }
+    #loading { position: fixed; inset: 0; background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 50; gap: 10px; }
+    @media (min-width: 600px) { .cbtn { width: 82px; height: 78px; font-size: 16px; } .gas { height: 112px; } .brk { height: 94px; } }
   </style>
-  <script type="importmap">
-    { "imports": { "three": "https://unpkg.com/three@0.170.0/build/three.module.js" } }
-  </script>
 </head>
 <body>
-  <div id="loading"><div>載入真實沙田／水泉澳 3D 街景...</div></div>
-  <div id="wrap"></div>
+  <div id="loading">
+    <div style="font-weight:800;font-size:18px;color:#ff9d00">KMB 89S 地政總署真實 3D</div>
+    <div id="lmsg" style="font-size:13px;color:#cbd5e1">連接香港地政總署 3D 實景伺服器...</div>
+    <div style="width:240px;height:10px;background:#1e293b;border-radius:99px;overflow:hidden"><div id="lbar" style="width:20%;height:100%;background:linear-gradient(90deg,#c8102e,#ff9d00);transition:width .3s"></div></div>
+    <div id="lerr" style="color:#f87171;font-size:12px;max-width:85%;text-align:center"></div>
+  </div>
+  <div id="cesiumBox"></div>
   <div class="top">
-    <div class="led">
-      <div class="badge">89S</div>
-      <div class="info">
-        <div class="st" id="st">水泉澳總站</div>
-        <div class="rd" id="rd">真實香港地圖載入中</div>
+    <div class="row">
+      <div class="led">
+        <div class="badge">89S</div>
+        <div class="info"><div class="st" id="st">水泉澳（多石街）</div><div class="sub" id="alt">海拔：計算中</div></div>
+        <div class="spd"><b id="spd">0</b><span>km/h</span></div>
       </div>
-      <div class="spd"><b id="spd">0</b><span>km/h</span></div>
+      <button class="mbtn" id="cam">視角</button>
     </div>
-    <div class="right-col">
-      <div class="btns">
-        <button class="mbtn" id="cam">視角</button>
-        <button class="mbtn" id="rst">回起點</button>
-      </div>
-      <canvas id="minimap" width="160" height="160"></canvas>
-    </div>
+    <div class="jumps" id="jumps"></div>
   </div>
   <div class="bot">
-    <div class="grp">
-      <button class="cbtn" id="left">◀<span>左轉</span></button>
-      <button class="cbtn" id="right">▶<span>右轉</span></button>
-    </div>
-    <div class="grp">
-      <button class="cbtn brk" id="brk">煞車<span>BRAKE</span></button>
-      <button class="cbtn gas" id="gas">油門<span>GAS</span></button>
-    </div>
+    <div class="grp"><button class="cbtn" id="left">◀<span>左轉</span></button><button class="cbtn" id="right">▶<span>右轉</span></button></div>
+    <div class="grp"><button class="cbtn brk" id="brk">煞車<span>BRAKE</span></button><button class="cbtn gas" id="gas">油門<span>GAS</span></button></div>
   </div>
-  <script type="module" src="./main.js?v=3"></script>
+  <div id="credit">© Map from Lands Department, HKSAR Government</div>
+  <script src="./main.js?v=5"></script>
 </body>
 </html>
