@@ -3,62 +3,77 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>KMB 89S 地政總署真實 3D 街景</title>
+  <title>KMB 89S 專業駕駛艙 3D</title>
   <link href="https://cesium.com/downloads/cesiumjs/releases/1.124/Build/Cesium/Widgets/widgets.css" rel="stylesheet" />
   <script src="https://cesium.com/downloads/cesiumjs/releases/1.124/Build/Cesium/Cesium.js"></script>
-  <style>
-    * { box-sizing: border-box; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-    html, body, #cesiumBox { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0f172a; font-family: -apple-system, "Noto Sans TC", sans-serif; touch-action: none; }
-    .cesium-viewer-bottom { display: none !important; }
-    .top { position: fixed; top: 10px; left: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; z-index: 20; pointer-events: none; }
-    .row { display: flex; gap: 6px; align-items: center; }
-    .led { flex: 1; background: rgba(12,16,24,.88); border: 1.5px solid #334155; border-radius: 12px; padding: 7px 11px; display: flex; align-items: center; gap: 10px; }
-    .badge { background: #c8102e; color: #fff; font-weight: 900; font-size: 17px; padding: 4px 9px; border-radius: 7px; }
-    .info { flex: 1; min-width: 0; }
-    .st { color: #ff9d00; font-weight: 800; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .sub { color: #94a3b8; font-size: 10px; }
-    .spd { text-align: right; border-left: 1px solid #334155; padding-left: 9px; }
-    .spd b { color: #ff9d00; font-size: 18px; display: block; line-height: 1; }
-    .spd span { color: #94a3b8; font-size: 10px; }
-    .mbtn { pointer-events: auto; background: rgba(15,23,42,.88); color: #f8fafc; border: 1.5px solid #475569; border-radius: 9px; padding: 7px 10px; font-size: 12px; font-weight: 700; }
-    .jumps { display: flex; gap: 5px; overflow-x: auto; pointer-events: auto; }
-    .jbtn { background: rgba(15,23,42,.82); color: #e2e8f0; border: 1px solid #475569; border-radius: 99px; padding: 4px 10px; font-size: 11px; white-space: nowrap; }
-    .bot { position: fixed; left: 12px; right: 12px; bottom: 14px; display: flex; justify-content: space-between; align-items: flex-end; z-index: 20; pointer-events: none; }
-    .grp { display: flex; gap: 10px; pointer-events: auto; align-items: flex-end; }
-    .cbtn { width: 66px; height: 66px; border-radius: 16px; background: rgba(15,23,42,.84); border: 2px solid #475569; color: #f8fafc; display: flex; flex-direction: column; align-items: center; justify-content: center; font-weight: 800; font-size: 14px; }
-    .cbtn span { font-size: 10px; color: #94a3b8; }
-    .cbtn.on { background: rgba(56,189,248,.38); border-color: #38bdf8; transform: scale(.95); }
-    .gas { height: 92px; border-color: #38bdf8; }
-    .brk { height: 78px; border-color: #ef4444; }
-    #credit { position: fixed; bottom: 2px; left: 50%; transform: translateX(-50%); font-size: 9px; color: rgba(255,255,255,.75); text-shadow: 0 1px 2px #000; z-index: 20; pointer-events: none; }
-    #loading { position: fixed; inset: 0; background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 50; gap: 10px; }
-    @media (min-width: 600px) { .cbtn { width: 82px; height: 78px; font-size: 16px; } .gas { height: 112px; } .brk { height: 94px; } }
-  </style>
+  <link href="./cockpit.css?v=7" rel="stylesheet" />
 </head>
 <body>
   <div id="loading">
     <div style="font-weight:800;font-size:18px;color:#ff9d00">KMB 89S 地政總署真實 3D</div>
-    <div id="lmsg" style="font-size:13px;color:#cbd5e1">連接香港地政總署 3D 實景伺服器...</div>
-    <div style="width:240px;height:10px;background:#1e293b;border-radius:99px;overflow:hidden"><div id="lbar" style="width:20%;height:100%;background:linear-gradient(90deg,#c8102e,#ff9d00);transition:width .3s"></div></div>
+    <div id="lmsg" style="font-size:13px;color:#cbd5e1">連接地政總署實景...</div>
+    <div style="width:230px;height:10px;background:#1e293b;border-radius:99px;overflow:hidden"><div id="lbar" style="width:20%;height:100%;background:linear-gradient(90deg,#c8102e,#ff9d00);transition:width .3s"></div></div>
     <div id="lerr" style="color:#f87171;font-size:12px;max-width:85%;text-align:center"></div>
   </div>
   <div id="cesiumBox"></div>
   <div class="top">
-    <div class="row">
-      <div class="led">
-        <div class="badge">89S</div>
-        <div class="info"><div class="st" id="st">水泉澳（多石街）</div><div class="sub" id="alt">海拔：計算中</div></div>
-        <div class="spd"><b id="spd">0</b><span>km/h</span></div>
-      </div>
-      <button class="mbtn" id="cam">視角</button>
-    </div>
-    <div class="jumps" id="jumps"></div>
+    <div class="led"><div class="badge">89S</div><div class="info"><div class="st" id="st">水泉澳多石街</div><div class="sub" id="alt">海拔計算中</div></div></div>
+    <button class="mbtn" id="cam">視角:追尾</button>
+    <button class="mbtn" id="menuBtn">面板 ▾</button>
   </div>
-  <div class="bot">
-    <div class="grp"><button class="cbtn" id="left">◀<span>左轉</span></button><button class="cbtn" id="right">▶<span>右轉</span></button></div>
-    <div class="grp"><button class="cbtn brk" id="brk">煞車<span>BRAKE</span></button><button class="cbtn gas" id="gas">油門<span>GAS</span></button></div>
+  <div id="drawer">
+    <div class="dtitle">快速傳送地點</div>
+    <div class="jumps" id="jumps"></div>
+    <div class="dtitle">操控方式</div>
+    <button class="jbtn" id="modeBtn">切換：虛擬軚盤 / 左右掣</button>
+  </div>
+  <div class="cockpit">
+    <div class="left-zone">
+      <div id="wheelWrap">
+        <svg id="wheel" viewBox="0 0 120 120">
+          <circle cx="60" cy="60" r="50" fill="none" stroke="#1e293b" stroke-width="14"/>
+          <circle cx="60" cy="60" r="50" fill="none" stroke="#475569" stroke-width="2"/>
+          <rect x="55" y="10" width="10" height="8" rx="2" fill="#ef4444"/>
+          <path d="M16 62 L50 62 L55 106 L65 106 L70 62 L104 62 L104 54 L16 54 Z" fill="#1e293b" stroke="#475569" stroke-width="1.5"/>
+          <circle cx="60" cy="60" r="15" fill="#0f172a" stroke="#64748b" stroke-width="2"/>
+          <text x="60" y="64" text-anchor="middle" fill="#ff9d00" font-size="9" font-weight="900">KMB</text>
+        </svg>
+      </div>
+      <div id="btnSteer"><button class="sbtn" id="left">◀</button><button class="sbtn" id="right">▶</button></div>
+    </div>
+    <div class="mid-zone">
+      <div class="toggles">
+        <button class="tbtn" id="d1">門1</button><button class="tbtn" id="d2">門2</button>
+        <button class="tbtn" id="blL">◀</button><button class="tbtn" id="blH">▲</button><button class="tbtn" id="blR">▶</button>
+        <button class="tbtn" id="horn">咹</button>
+      </div>
+      <div class="gauges">
+        <svg class="gauge" viewBox="0 0 100 100">
+          <path d="M20 78 A40 40 0 1 1 80 78" fill="none" stroke="#334155" stroke-width="6"/>
+          <line id="spdNeedle" x1="50" y1="50" x2="50" y2="18" stroke="#ef4444" stroke-width="3" stroke-linecap="round" transform="rotate(-130 50 50)"/>
+          <circle cx="50" cy="50" r="5" fill="#cbd5e1"/>
+          <text id="spdNum" x="50" y="76" text-anchor="middle" fill="#f8fafc" font-size="16" font-weight="900">0</text>
+          <text x="50" y="88" text-anchor="middle" fill="#94a3b8" font-size="8">km/h</text>
+        </svg>
+        <svg class="gauge" viewBox="0 0 100 100">
+          <path d="M20 78 A40 40 0 1 1 80 78" fill="none" stroke="#334155" stroke-width="6"/>
+          <path d="M74 26 A40 40 0 0 1 80 78" fill="none" stroke="#dc2626" stroke-width="6"/>
+          <line id="rpmNeedle" x1="50" y1="50" x2="50" y2="18" stroke="#f59e0b" stroke-width="3" stroke-linecap="round" transform="rotate(-130 50 50)"/>
+          <circle cx="50" cy="50" r="5" fill="#cbd5e1"/>
+          <text id="gearTxt" x="50" y="76" text-anchor="middle" fill="#22c55e" font-size="16" font-weight="900">D</text>
+          <text id="pLight" x="50" y="89" text-anchor="middle" fill="#ef4444" font-size="8" font-weight="900"></text>
+        </svg>
+      </div>
+    </div>
+    <div class="right-zone">
+      <div class="gears">
+        <button class="gbtn" id="gR">R</button><button class="gbtn" id="gN">N</button><button class="gbtn on" id="gD">D</button><button class="gbtn" id="pBtn">P</button>
+      </div>
+      <button class="pedal" id="brk">煞車</button>
+      <button class="pedal" id="gas">油門</button>
+    </div>
   </div>
   <div id="credit">© Map from Lands Department, HKSAR Government</div>
-  <script src="./main.js?v=6"></script>
+  <script src="./main.js?v=7"></script>
 </body>
 </html>
