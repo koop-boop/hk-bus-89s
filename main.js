@@ -1,518 +1,509 @@
-<!DOCTYPE html>
-<html lang="zh-HK">
-<head>
-  <meta charset="UTF-8" />
-  <meta
-    name="viewport"
-    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
-  />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="mobile-web-app-capable" content="yes" />
-  <title>KMB 89S 3D 巴士模擬駕駛</title>
+import * as THREE from 'three';
+import { ROUTE_89S_DATA, getNextStopInfo } from './route89s.js';
+import { buildRoadAndCity, DoubleDeckerBus } from './busEngine.js';
 
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://unpkg.com/three@0.170.0/build/three.module.js"
-      }
+// 若你的 busEngine.js 車頭朝向為本地 -Z，將此值改為 -1 即可自動翻轉雙視角與香港右軚位置
+const BUS_FORWARD_SIGN = 1;
+const STOP_RANGE_METERS = 22;
+const ARRIVAL_BANNER_METERS = 40;
+const BOARDING_DURATION_SEC = 2.6;
+const STOPPED_SPEED_KMH = 1.5;
+
+// DOM 參照
+const container = document.getElementById('game-container');
+const ledStopZh = document.getElementById('led-stop-zh');
+const ledStopEn = document.getElementById('led-stop-en');
+const ledDistance = document.getElementById('led-distance');
+const ledSpeed = document.getElementById('led-speed');
+const dingdongBanner = document.getElementById('dingdong-banner');
+const dingdongText = document.getElementById('dingdong-text');
+const boardingToast = document.getElementById('boarding-toast');
+
+const btnLeft = document.getElementById('btn-left');
+const btnRight = document.getElementById('btn-right');
+const btnGas = document.getElementById('btn-gas');
+const btnBrake = document.getElementById('btn-brake');
+const btnDoor = document.getElementById('btn-door');
+const doorLabel = document.getElementById('door-label');
+const btnCamera = document.getElementById('btn-camera');
+const btnReset = document.getElementById('btn-reset');
+
+// 禁用右鍵選單與長按干擾
+window.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// 1. 建立 Three.js 場景、日光天空與防發熱 WebGLRenderer
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+scene.fog = new THREE.FogExp2(0x9fd3ef, 0.0022);
+
+const camera = new THREE.PerspectiveCamera(
+  60,
+  Math.max(container.clientWidth, 1) / Math.max(container.clientHeight, 1),
+  0.2,
+  1200
+);
+
+const renderer = new THREE.WebGLRenderer({
+  antialias: true,
+  powerPreference: 'high-performance'
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+renderer.setSize(container.clientWidth, container.clientHeight, false);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+container.appendChild(renderer.domElement);
+
+// 日光照明與跟隨巴士的陰影光源
+const hemiLight = new THREE.HemisphereLight(0xe6f4ff, 0x4c5a67, 0.85);
+hemiLight.position.set(0, 120, 0);
+scene.add(hemiLight);
+
+const sunLight = new THREE.DirectionalLight(0xfff6e5, 1.85);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.width = 1024;
+sunLight.shadow.mapSize.height = 1024;
+sunLight.shadow.camera.near = 5;
+sunLight.shadow.camera.far = 220;
+const shadowBound = 55;
+sunLight.shadow.camera.left = -shadowBound;
+sunLight.shadow.camera.right = shadowBound;
+sunLight.shadow.camera.top = shadowBound;
+sunLight.shadow.camera.bottom = -shadowBound;
+sunLight.shadow.bias = -0.0005;
+scene.add(sunLight);
+scene.add(sunLight.target);
+
+// 2. 載入 89S 道路、城市與雙層巴士引擎
+const getRoadHeightAt = buildRoadAndCity(scene, ROUTE_89S_DATA);
+const bus = new DoubleDeckerBus();
+if (bus.group && !bus.group.parent) {
+  scene.add(bus.group);
+}
+bus.resetToStart(ROUTE_89S_DATA);
+
+// 3. ResizeObserver 自動適配 Fold 8 摺合／展開切換
+function handleResize() {
+  const width = Math.max(container.clientWidth, 1);
+  const height = Math.max(container.clientHeight, 1);
+  camera.aspect = width / height;
+  camera.fov = width > 600 ? 58 : 65;
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setSize(width, height, false);
+}
+
+const resizeObserver = new ResizeObserver(() => {
+  handleResize();
+});
+resizeObserver.observe(container);
+window.addEventListener('orientationchange', handleResize);
+
+// 4. Web Audio 合成「叮咚」到站提示音（無需外部音效檔）
+let audioCtx = null;
+function playDingDong() {
+  try {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+    if (!audioCtx) {
+      audioCtx = new AudioContextClass();
     }
-  </script>
-
-  <style>
-    :root {
-      --kmb-red: #d91c24;
-      --led-amber: #ff9d00;
-      --led-glow: rgba(255, 157, 0, 0.7);
-      --panel-bg: rgba(14, 18, 24, 0.82);
-      --panel-border: rgba(255, 255, 255, 0.16);
-      --btn-bg: rgba(22, 28, 38, 0.78);
-      --btn-active: rgba(255, 157, 0, 0.35);
-      --safe-top: env(safe-area-inset-top, 0px);
-      --safe-bottom: env(safe-area-inset-bottom, 0px);
-      --safe-left: env(safe-area-inset-left, 0px);
-      --safe-right: env(safe-area-inset-right, 0px);
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume();
     }
-
-    * {
-      box-sizing: border-box;
-      -webkit-tap-highlight-color: transparent;
-      user-select: none;
-      -webkit-user-select: none;
-      -webkit-touch-callout: none;
+    const now = audioCtx.currentTime;
+    const notes = [
+      { freq: 880, start: 0, duration: 0.28 },
+      { freq: 659.25, start: 0.24, duration: 0.42 }
+    ];
+    for (const note of notes) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(note.freq, now + note.start);
+      gain.gain.setValueAtTime(0.001, now + note.start);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + note.start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + note.start + note.duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now + note.start);
+      osc.stop(now + note.start + note.duration);
     }
+  } catch {
+    // 忽略瀏覽器未解鎖音效前的例外
+  }
+}
 
-    html,
-    body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background-color: #0b0f14;
-      font-family: -apple-system, BlinkMacSystemFont, "PingFang HK", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
-      touch-action: none;
-      overscroll-behavior: none;
+// 5. 多點觸控（Pointer Events）與鍵盤 WASD 操控
+const touchPointers = {
+  left: new Set(),
+  right: new Set(),
+  gas: new Set(),
+  brake: new Set()
+};
+
+const keyState = {
+  left: false,
+  right: false,
+  gas: false,
+  brake: false
+};
+
+let doorsOpen = false;
+let cameraMode = 'chase'; // 'chase' | 'driver'
+
+function bindHoldButton(buttonEl, actionKey) {
+  const pointerSet = touchPointers[actionKey];
+
+  const onDown = (e) => {
+    e.preventDefault();
+    pointerSet.add(e.pointerId);
+    buttonEl.classList.add('pressed');
+    try {
+      buttonEl.setPointerCapture(e.pointerId);
+    } catch {
+      // 略過不支援 capture 的情況
     }
+  };
 
-    #game-container {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      touch-action: none;
+  const onRelease = (e) => {
+    e.preventDefault();
+    pointerSet.delete(e.pointerId);
+    if (pointerSet.size === 0) {
+      buttonEl.classList.remove('pressed');
     }
+  };
 
-    #game-container canvas {
-      display: block;
-      width: 100%;
-      height: 100%;
-      touch-action: none;
+  buttonEl.addEventListener('pointerdown', onDown, { passive: false });
+  buttonEl.addEventListener('pointerup', onRelease, { passive: false });
+  buttonEl.addEventListener('pointercancel', onRelease, { passive: false });
+  buttonEl.addEventListener('lostpointercapture', onRelease, { passive: false });
+}
+
+bindHoldButton(btnLeft, 'left');
+bindHoldButton(btnRight, 'right');
+bindHoldButton(btnGas, 'gas');
+bindHoldButton(btnBrake, 'brake');
+
+function updateDoorUI() {
+  btnDoor.classList.toggle('door-open', doorsOpen);
+  doorLabel.textContent = doorsOpen ? '關門' : '開門';
+}
+
+function toggleDoors() {
+  doorsOpen = !doorsOpen;
+  updateDoorUI();
+}
+
+btnDoor.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  toggleDoors();
+}, { passive: false });
+
+function toggleCameraMode() {
+  cameraMode = cameraMode === 'chase' ? 'driver' : 'chase';
+  btnCamera.textContent = cameraMode === 'chase' ? '視角：追尾' : '視角：司機位';
+  snapCameraToBus();
+}
+
+btnCamera.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  toggleCameraMode();
+}, { passive: false });
+
+// 路線與報站狀態
+let currentStopIndex = 0;
+let isBoarding = false;
+let boardingTimer = 0;
+let chimedStopIndex = -1;
+let routeCompleted = false;
+
+function resetBusGame() {
+  bus.resetToStart(ROUTE_89S_DATA);
+  currentStopIndex = 0;
+  isBoarding = false;
+  boardingTimer = 0;
+  chimedStopIndex = -1;
+  routeCompleted = false;
+  doorsOpen = false;
+  updateDoorUI();
+  boardingToast.classList.remove('visible');
+  dingdongBanner.classList.remove('visible');
+  prevBusPos.copy(bus.group.position);
+  snapCameraToBus();
+}
+
+btnReset.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  resetBusGame();
+}, { passive: false });
+
+// 鍵盤 WASD 支援
+window.addEventListener('keydown', (e) => {
+  const code = e.code;
+  if (code === 'KeyW' || code === 'ArrowUp') keyState.gas = true;
+  if (code === 'KeyS' || code === 'ArrowDown' || code === 'Space') keyState.brake = true;
+  if (code === 'KeyA' || code === 'ArrowLeft') keyState.left = true;
+  if (code === 'KeyD' || code === 'ArrowRight') keyState.right = true;
+
+  if (!e.repeat) {
+    if (code === 'KeyE') toggleDoors();
+    if (code === 'KeyC') toggleCameraMode();
+    if (code === 'KeyR') resetBusGame();
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  const code = e.code;
+  if (code === 'KeyW' || code === 'ArrowUp') keyState.gas = false;
+  if (code === 'KeyS' || code === 'ArrowDown' || code === 'Space') keyState.brake = false;
+  if (code === 'KeyA' || code === 'ArrowLeft') keyState.left = false;
+  if (code === 'KeyD' || code === 'ArrowRight') keyState.right = false;
+});
+
+function buildInputState() {
+  const left = touchPointers.left.size > 0 || keyState.left;
+  const right = touchPointers.right.size > 0 || keyState.right;
+  const gas = touchPointers.gas.size > 0 || keyState.gas;
+  const brake = touchPointers.brake.size > 0 || keyState.brake;
+
+  // 乘客上落期間鎖定油門並保持煞車
+  const effectiveGas = isBoarding ? false : gas;
+  const effectiveBrake = isBoarding ? true : brake;
+  const steerValue = (left ? 1 : 0) - (right ? 1 : 0);
+
+  return {
+    throttle: effectiveGas ? 1 : 0,
+    brake: effectiveBrake ? 1 : 0,
+    steer: steerValue,
+    forward: effectiveGas,
+    backward: effectiveBrake,
+    left,
+    right,
+    doorsOpen
+  };
+}
+
+// 6. 雙視角平滑跟隨系統（第三身追尾＋第一身香港右軚雙層巴士司機位）
+const currentCamPos = new THREE.Vector3();
+const currentLookAt = new THREE.Vector3();
+const desiredCamPos = new THREE.Vector3();
+const desiredLookAt = new THREE.Vector3();
+const tempOffset = new THREE.Vector3();
+const tempLookOffset = new THREE.Vector3();
+
+function computeCameraTargets() {
+  const busPos = bus.group.position;
+  const busQuat = bus.group.quaternion;
+
+  if (cameraMode === 'driver') {
+    // 香港右軚雙層巴士司機位
+    tempOffset.set(-0.78 * BUS_FORWARD_SIGN, 2.15, 4.65 * BUS_FORWARD_SIGN);
+    tempLookOffset.set(-0.78 * BUS_FORWARD_SIGN, 1.95, 28.0 * BUS_FORWARD_SIGN);
+  } else {
+    // 第三身追尾視角
+    tempOffset.set(0, 5.8, -13.5 * BUS_FORWARD_SIGN);
+    tempLookOffset.set(0, 2.3, 6.5 * BUS_FORWARD_SIGN);
+  }
+
+  desiredCamPos.copy(tempOffset).applyQuaternion(busQuat).add(busPos);
+  desiredLookAt.copy(tempLookOffset).applyQuaternion(busQuat).add(busPos);
+
+  // 防止追尾鏡頭穿入路面
+  if (cameraMode === 'chase' && typeof getRoadHeightAt === 'function') {
+    const roadY = getRoadHeightAt(desiredCamPos.x, desiredCamPos.z);
+    if (Number.isFinite(roadY) && desiredCamPos.y < roadY + 1.5) {
+      desiredCamPos.y = roadY + 1.5;
     }
+  }
+}
 
-    /* HUD 疊加層 */
-    #hud {
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      padding:
-        calc(10px + var(--safe-top))
-        calc(10px + var(--safe-right))
-        calc(14px + var(--safe-bottom))
-        calc(10px + var(--safe-left));
-      z-index: 10;
+function snapCameraToBus() {
+  computeCameraTargets();
+  currentCamPos.copy(desiredCamPos);
+  currentLookAt.copy(desiredLookAt);
+  camera.position.copy(currentCamPos);
+  camera.lookAt(currentLookAt);
+}
+
+function updateCamera(dt) {
+  computeCameraTargets();
+  const posSmooth = cameraMode === 'driver' ? 22 : 6.5;
+  const lookSmooth = cameraMode === 'driver' ? 26 : 9.0;
+
+  const posAlpha = 1 - Math.exp(-posSmooth * dt);
+  const lookAlpha = 1 - Math.exp(-lookSmooth * dt);
+
+  currentCamPos.lerp(desiredCamPos, posAlpha);
+  currentLookAt.lerp(desiredLookAt, lookAlpha);
+
+  camera.position.copy(currentCamPos);
+  camera.lookAt(currentLookAt);
+}
+
+// 7. 報站資訊解析與乘客上落邏輯
+function getTotalStopsCount() {
+  if (Array.isArray(ROUTE_89S_DATA?.stops)) {
+    return ROUTE_89S_DATA.stops.length;
+  }
+  if (Array.isArray(ROUTE_89S_DATA)) {
+    return ROUTE_89S_DATA.length;
+  }
+  return Infinity;
+}
+
+function normalizeStopInfo(raw) {
+  if (!raw) {
+    return {
+      nameZh: '總站（已完成行程）',
+      nameEn: 'TERMINUS - ROUTE COMPLETED',
+      distance: 0,
+      inRange: false,
+      isFinished: true
+    };
+  }
+
+  const stopObj = raw.stop || raw;
+  const nameZh =
+    raw.nameZh ??
+    raw.nameTC ??
+    raw.zh ??
+    stopObj.nameZh ??
+    stopObj.nameTC ??
+    stopObj.zh ??
+    stopObj.name ??
+    '下一站';
+
+  const nameEn =
+    raw.nameEn ??
+    raw.nameEN ??
+    raw.en ??
+    stopObj.nameEn ??
+    stopObj.nameEN ??
+    stopObj.en ??
+    'NEXT STOP';
+
+  const distance = Number.isFinite(raw.distance)
+    ? raw.distance
+    : Number.isFinite(raw.dist)
+      ? raw.dist
+      : 0;
+
+  const inRange = Boolean(
+    raw.inRange || raw.atStop || raw.arrived || distance <= STOP_RANGE_METERS
+  );
+
+  return {
+    nameZh,
+    nameEn,
+    distance: Math.max(0, distance),
+    inRange,
+    isFinished: Boolean(raw.isFinished || raw.finished)
+  };
+}
+
+function updateStopAndHUD(dt, speedKmh) {
+  const pos = bus.group.position;
+  const totalStops = getTotalStopsCount();
+
+  if (currentStopIndex >= totalStops) {
+    routeCompleted = true;
+  }
+
+  const rawStop = routeCompleted
+    ? null
+    : getNextStopInfo(pos.x, pos.z, currentStopIndex);
+  const stopInfo = normalizeStopInfo(rawStop);
+
+  // 更新頂部九巴 LED 報站條
+  ledStopZh.textContent = stopInfo.nameZh;
+  ledStopEn.textContent = stopInfo.nameEn;
+  ledDistance.textContent = stopInfo.isFinished ? '0' : Math.round(stopInfo.distance).toString();
+  ledSpeed.textContent = Math.round(speedKmh).toString();
+
+  // 到站「叮咚」橫幅與音效觸發
+  if (!stopInfo.isFinished && stopInfo.distance <= ARRIVAL_BANNER_METERS) {
+    dingdongText.textContent = `即將到達：${stopInfo.nameZh}`;
+    dingdongBanner.classList.add('visible');
+    if (chimedStopIndex !== currentStopIndex) {
+      chimedStopIndex = currentStopIndex;
+      playDingDong();
     }
+  } else {
+    dingdongBanner.classList.remove('visible');
+  }
 
-    /* 頂部區域：LED 電子報站條 + 右上展開模式工具欄 */
-    .top-bar {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 10px;
-      width: 100%;
+  // 巴士停定、在車站範圍內且打開車門 -> 觸發乘客上落並自動跳往下一站
+  if (
+    !stopInfo.isFinished &&
+    !isBoarding &&
+    stopInfo.inRange &&
+    doorsOpen &&
+    speedKmh <= STOPPED_SPEED_KMH
+  ) {
+    isBoarding = true;
+    boardingTimer = BOARDING_DURATION_SEC;
+    boardingToast.textContent = `乘客上落中（${stopInfo.nameZh}）...`;
+    boardingToast.classList.add('visible');
+  }
+
+  if (isBoarding) {
+    boardingTimer -= dt;
+    if (boardingTimer <= 0) {
+      isBoarding = false;
+      boardingToast.classList.remove('visible');
+      currentStopIndex += 1;
+      doorsOpen = false;
+      updateDoorUI();
     }
+  }
+}
 
-    /* 九巴橙色 LED 電子報站條 */
-    .led-display {
-      flex: 1;
-      min-width: 0;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 8px 12px;
-      background: linear-gradient(180deg, #161616 0%, #090909 100%);
-      border: 2px solid #2e2e2e;
-      border-radius: 10px;
-      box-shadow:
-        0 6px 18px rgba(0, 0, 0, 0.55),
-        inset 0 0 10px rgba(0, 0, 0, 0.9);
-      pointer-events: auto;
-    }
+// 8. 主遊戲迴圈
+const prevBusPos = new THREE.Vector3().copy(bus.group.position);
+let smoothedSpeedKmh = 0;
+let lastTime = performance.now();
 
-    .route-badge {
-      flex-shrink: 0;
-      background: var(--kmb-red);
-      color: #ffffff;
-      font-weight: 800;
-      font-size: 16px;
-      letter-spacing: 0.5px;
-      padding: 4px 8px;
-      border-radius: 6px;
-      box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.25);
-    }
+snapCameraToBus();
 
-    .led-stop-info {
-      flex: 1;
-      min-width: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      overflow: hidden;
-    }
+function animate(now) {
+  requestAnimationFrame(animate);
 
-    .led-stop-zh {
-      color: var(--led-amber);
-      font-size: 15px;
-      font-weight: 700;
-      letter-spacing: 1px;
-      text-shadow: 0 0 8px var(--led-glow);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
+  // 限制單幀時間步長，防止手機摺疊切換或切出背景後物理爆衝
+  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  lastTime = now;
+  if (dt <= 0) return;
 
-    .led-stop-en {
-      color: #ffb84d;
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: 0.4px;
-      opacity: 0.9;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
+  const input = buildInputState();
+  bus.update(input, dt, getRoadHeightAt);
 
-    .led-metrics {
-      flex-shrink: 0;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding-left: 8px;
-      border-left: 1px solid rgba(255, 157, 0, 0.25);
-      font-variant-numeric: tabular-nums;
-    }
+  // 計算車速（優先讀取引擎公開數值，否則由實際位移推算）
+  let instantSpeedKmh = 0;
+  if (Number.isFinite(bus.speedKmh)) {
+    instantSpeedKmh = Math.abs(bus.speedKmh);
+  } else if (Number.isFinite(bus.speed)) {
+    instantSpeedKmh = Math.abs(bus.speed) * 3.6;
+  } else {
+    const movedMeters = bus.group.position.distanceTo(prevBusPos);
+    instantSpeedKmh = (movedMeters / dt) * 3.6;
+  }
+  prevBusPos.copy(bus.group.position);
+  smoothedSpeedKmh += (instantSpeedKmh - smoothedSpeedKmh) * Math.min(1, dt * 10);
 
-    .metric-box {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-end;
-      line-height: 1.1;
-    }
+  // 讓日光陰影跟隨巴士移動
+  sunLight.position.set(
+    bus.group.position.x + 45,
+    bus.group.position.y + 85,
+    bus.group.position.z + 35
+  );
+  sunLight.target.position.copy(bus.group.position);
+  sunLight.target.updateMatrixWorld();
 
-    .metric-value {
-      color: var(--led-amber);
-      font-size: 16px;
-      font-weight: 800;
-      text-shadow: 0 0 8px var(--led-glow);
-    }
+  updateCamera(dt);
+  updateStopAndHUD(dt, smoothedSpeedKmh);
 
-    .metric-unit {
-      color: rgba(255, 184, 77, 0.78);
-      font-size: 10px;
-      font-weight: 600;
-    }
+  renderer.render(scene, camera);
+}
 
-    /* 右上展開內屏專用功能按鈕（窄屏隱藏） */
-    .unfolded-actions {
-      display: none;
-      flex-shrink: 0;
-      gap: 8px;
-      pointer-events: auto;
-    }
-
-    .action-btn {
-      height: 46px;
-      padding: 0 14px;
-      border-radius: 10px;
-      border: 1px solid var(--panel-border);
-      background: var(--panel-bg);
-      color: #f3f4f6;
-      font-size: 13px;
-      font-weight: 700;
-      cursor: pointer;
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      transition: transform 0.08s ease, background-color 0.12s ease;
-    }
-
-    .action-btn:active,
-    .action-btn.is-active {
-      transform: scale(0.96);
-      background: rgba(255, 157, 0, 0.28);
-      border-color: var(--led-amber);
-    }
-
-    /* 中央狀態提示與展開內屏「叮咚」到站橫幅 */
-    .banner-stack {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 8px;
-      margin-top: 8px;
-      width: 100%;
-    }
-
-    .dingdong-banner {
-      display: none;
-      align-items: center;
-      gap: 10px;
-      padding: 8px 18px;
-      border-radius: 999px;
-      background: linear-gradient(90deg, rgba(217, 28, 36, 0.92), rgba(255, 136, 0, 0.92));
-      color: #ffffff;
-      font-size: 14px;
-      font-weight: 800;
-      letter-spacing: 0.6px;
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-      border: 1px solid rgba(255, 255, 255, 0.35);
-      opacity: 0;
-      transform: translateY(-8px);
-      transition: opacity 0.2s ease, transform 0.2s ease;
-    }
-
-    .dingdong-banner.visible {
-      opacity: 1;
-      transform: translateY(0);
-    }
-
-    .boarding-toast {
-      padding: 8px 16px;
-      border-radius: 10px;
-      background: rgba(16, 120, 68, 0.92);
-      border: 1px solid rgba(134, 239, 172, 0.55);
-      color: #ffffff;
-      font-size: 14px;
-      font-weight: 700;
-      letter-spacing: 0.6px;
-      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
-      opacity: 0;
-      transform: scale(0.95);
-      transition: opacity 0.18s ease, transform 0.18s ease;
-    }
-
-    .boarding-toast.visible {
-      opacity: 1;
-      transform: scale(1);
-    }
-
-    /* 底部觸控駕駛艙（摺疊外屏簡潔佈局） */
-    .controls-row {
-      display: flex;
-      align-items: flex-end;
-      justify-content: space-between;
-      width: 100%;
-      gap: 12px;
-      pointer-events: none;
-    }
-
-    .steer-cluster,
-    .pedal-cluster {
-      display: flex;
-      align-items: flex-end;
-      gap: 10px;
-      pointer-events: auto;
-    }
-
-    .ctrl-btn {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 3px;
-      border-radius: 16px;
-      border: 1.5px solid var(--panel-border);
-      background: var(--btn-bg);
-      color: #f8fafc;
-      font-weight: 700;
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.42);
-      touch-action: none;
-      transition: transform 0.06s ease, background-color 0.08s ease, border-color 0.08s ease;
-    }
-
-    .ctrl-btn.pressed {
-      transform: scale(0.94);
-      background: var(--btn-active);
-      border-color: var(--led-amber);
-    }
-
-    .btn-steer {
-      width: 68px;
-      height: 68px;
-      font-size: 24px;
-    }
-
-    .btn-door {
-      width: 64px;
-      height: 64px;
-      font-size: 13px;
-      border-color: rgba(255, 184, 77, 0.45);
-    }
-
-    .btn-door.door-open {
-      background: rgba(22, 163, 74, 0.78);
-      border-color: #86efac;
-    }
-
-    .btn-brake {
-      width: 66px;
-      height: 76px;
-      font-size: 14px;
-      border-color: rgba(239, 68, 68, 0.55);
-    }
-
-    .btn-brake.pressed {
-      background: rgba(220, 38, 38, 0.65);
-      border-color: #fca5a5;
-    }
-
-    .btn-gas {
-      width: 68px;
-      height: 92px;
-      font-size: 15px;
-      border-color: rgba(56, 189, 248, 0.55);
-    }
-
-    .btn-gas.pressed {
-      background: rgba(2, 132, 199, 0.65);
-      border-color: #7dd3fc;
-    }
-
-    .btn-sub {
-      font-size: 10px;
-      opacity: 0.75;
-      font-weight: 600;
-    }
-
-    /* Samsung Galaxy Z Fold 8 展開內屏（寬度 > 600px） */
-    @media (min-width: 601px) {
-      #hud {
-        padding:
-          calc(14px + var(--safe-top))
-          calc(20px + var(--safe-right))
-          calc(22px + var(--safe-bottom))
-          calc(20px + var(--safe-left));
-      }
-
-      .led-display {
-        max-width: 640px;
-        padding: 10px 16px;
-        gap: 14px;
-      }
-
-      .route-badge {
-        font-size: 20px;
-        padding: 6px 12px;
-      }
-
-      .led-stop-zh {
-        font-size: 19px;
-      }
-
-      .led-stop-en {
-        font-size: 13px;
-      }
-
-      .metric-value {
-        font-size: 21px;
-      }
-
-      .metric-unit {
-        font-size: 11px;
-      }
-
-      .unfolded-actions {
-        display: flex;
-        align-items: center;
-      }
-
-      .dingdong-banner {
-        display: flex;
-        font-size: 16px;
-        padding: 10px 24px;
-      }
-
-      .steer-cluster,
-      .pedal-cluster {
-        gap: 16px;
-      }
-
-      .btn-steer {
-        width: 96px;
-        height: 96px;
-        font-size: 32px;
-        border-radius: 22px;
-      }
-
-      .btn-door {
-        width: 92px;
-        height: 92px;
-        font-size: 16px;
-        border-radius: 20px;
-      }
-
-      .btn-brake {
-        width: 94px;
-        height: 112px;
-        font-size: 18px;
-        border-radius: 20px;
-      }
-
-      .btn-gas {
-        width: 98px;
-        height: 136px;
-        font-size: 19px;
-        border-radius: 20px;
-      }
-
-      .btn-sub {
-        font-size: 12px;
-      }
-    }
-  </style>
-</head>
-<body>
-  <div id="game-container"></div>
-
-  <div id="hud">
-    <div class="top-zone">
-      <div class="top-bar">
-        <div class="led-display" aria-live="polite">
-          <div class="route-badge">89S</div>
-          <div class="led-stop-info">
-            <div id="led-stop-zh" class="led-stop-zh">準備出發</div>
-            <div id="led-stop-en" class="led-stop-en">READY TO DEPART</div>
-          </div>
-          <div class="led-metrics">
-            <div class="metric-box">
-              <span id="led-distance" class="metric-value">--</span>
-              <span class="metric-unit">米 m</span>
-            </div>
-            <div class="metric-box">
-              <span id="led-speed" class="metric-value">0</span>
-              <span class="metric-unit">km/h</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="unfolded-actions">
-          <button id="btn-camera" class="action-btn" type="button">視角：追尾</button>
-          <button id="btn-reset" class="action-btn" type="button">重置巴士</button>
-        </div>
-      </div>
-
-      <div class="banner-stack">
-        <div id="dingdong-banner" class="dingdong-banner">
-          <span>🔔 叮咚</span>
-          <span id="dingdong-text">即將到達車站</span>
-        </div>
-        <div id="boarding-toast" class="boarding-toast">乘客上落中...</div>
-      </div>
-    </div>
-
-    <div class="controls-row">
-      <div class="steer-cluster">
-        <button id="btn-left" class="ctrl-btn btn-steer" type="button" aria-label="左轉">
-          <span>◀</span>
-          <span class="btn-sub">左轉</span>
-        </button>
-        <button id="btn-right" class="ctrl-btn btn-steer" type="button" aria-label="右轉">
-          <span>▶</span>
-          <span class="btn-sub">右轉</span>
-        </button>
-      </div>
-
-      <div class="pedal-cluster">
-        <button id="btn-door" class="ctrl-btn btn-door" type="button" aria-label="開關門">
-          <span id="door-label">開門</span>
-          <span class="btn-sub">車門</span>
-        </button>
-        <button id="btn-brake" class="ctrl-btn btn-brake" type="button" aria-label="煞車">
-          <span>煞車</span>
-          <span class="btn-sub">BRAKE</span>
-        </button>
-        <button id="btn-gas" class="ctrl-btn btn-gas" type="button" aria-label="油門">
-          <span>油門</span>
-          <span class="btn-sub">GAS</span>
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <script type="module" src="./main.js"></script>
-</body>
-</html>
+requestAnimationFrame(animate);
